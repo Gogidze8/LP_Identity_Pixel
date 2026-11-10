@@ -327,19 +327,18 @@ async function validateRegistryMetadata(registry, config) {
   }
 }
 
-async function getExisting(candidates, config) {
+export async function getExisting(candidates, config, queryRows = hostRows) {
   if (!candidates.length) return new Map();
-  const rows = await hostRows(`
+  // Both predicates select replacement keys, retaining all competing versions.
+  // Check status/cache first; full decisions are hydrated only when necessary.
+  const rows = await queryRows(`
     SELECT source_result_id, status, observed_at, updated_at, result_version
-      ${config.changeFeedEnabled ? `, source, source_pixel_id, pppid, canonical_sha256,
-        profile_pid_all, loader_observed_at, confidence, error_code, error_message,
-        toJSONString(payload) AS payload_json` : ''}
     FROM ${config.resultTable} FINAL
-    WHERE source = 'rktad'
+    PREWHERE source = 'rktad'
       AND source_result_id IN (${candidates.map((candidate) => quoteString(candidate.sourceResultId)).join(',')})`, config);
   const result = new Map(rows.map((row) => [row.source_result_id, row]));
   if (config.changeFeedEnabled) {
-    const checks = await hostRows(`SELECT source_result_id, checked_at, reference_revision
+    const checks = await queryRows(`SELECT source_result_id, checked_at, reference_revision
       FROM pixel.identity_resolution_checks_v1 FINAL
       PREWHERE source='rktad' AND source_result_id IN (${candidates.map(candidate => quoteString(candidate.sourceResultId)).join(',')})`, config);
     for (const check of checks) {
@@ -351,6 +350,27 @@ async function getExisting(candidates, config) {
     }
   }
   return result;
+}
+
+export async function hydrateExistingDecisions(candidates, existing, config, queryRows = hostRows) {
+  if (!config.changeFeedEnabled) return;
+  const ids = [...new Set(candidates.map(candidate => candidate.sourceResultId))].filter(id => existing.has(id));
+  if (!ids.length) return;
+  const rows = await queryRows(`SELECT source_result_id, status, observed_at, updated_at, result_version,
+      source, source_pixel_id, pppid, canonical_sha256, profile_pid_all, loader_observed_at,
+      confidence, error_code, error_message, toJSONString(payload) AS payload_json
+    FROM ${config.resultTable} FINAL PREWHERE source='rktad'
+      AND source_result_id IN (${ids.map(quoteString).join(',')})`, config);
+  const full = new Map(rows.map(row => [row.source_result_id, row]));
+  for (const id of ids) {
+    const previous = existing.get(id), row = full.get(id);
+    if (!row || String(row.result_version) !== String(previous.result_version)) {
+      throw new Error('Existing identity decision changed during batch hydration');
+    }
+    const checkedAt = previous.updated_at;
+    Object.assign(previous, row);
+    if (String(checkedAt) > String(previous.updated_at)) previous.updated_at = checkedAt;
+  }
 }
 
 async function bridgeMd5(candidates, config) {
@@ -390,13 +410,6 @@ async function lookupTenants(candidates, config) {
   }]));
 }
 
-async function cityHashes(hashes, config) {
-  if (!hashes.length) return new Map();
-  const rows = await hostRows(hashes.map((hash, index) =>
-    `${index ? 'UNION ALL ' : ''}SELECT ${quoteString(hash)} AS hem, cityHash64(${quoteString(hash)}) AS hem_hash`).join('\n'), config);
-  return new Map(rows.map((row) => [row.hem, row.hem_hash]));
-}
-
 const PRIMARY_FIELDS = [
   'hem', 'profile_pid_all', 'email', 'business_email', 'personal_email', 'business_email_status',
   'personal_email_status', 'email_compliance_status', 'first_name', 'last_name', 'full_name',
@@ -420,15 +433,15 @@ const FLAT_FIELDS = [
   'company_state', 'company_zip_code', 'company_country',
 ];
 
-async function lookupPrimary(hashes, source, config) {
+export async function lookupPrimary(hashes, source, config, queryRows = hostRows) {
   if (!hashes.length || !source) return new Map();
-  const keyMap = await cityHashes(hashes, config);
-  const keyValues = hashes.map((hash) => keyMap.get(hash)).filter((value) => value !== undefined);
+  // Keep the UInt64 key in ClickHouse. JSON numbers can exceed JavaScript's
+  // exact integer range and silently turn a valid primary-key lookup into a miss.
   const table = `${source.database_name}.${source.table_name}`;
-  const rows = await hostRows(`
+  const rows = await queryRows(`
     SELECT ${PRIMARY_FIELDS.join(', ')}
     FROM ${table}
-    WHERE ${source.hash_key_column} IN (${keyValues.join(',')})
+    WHERE ${source.hash_key_column} IN (${hashes.map(hash => `cityHash64(${quoteString(hash)})`).join(',')})
       AND ${source.hash_column} IN (${hashes.map(quoteString).join(',')})
       AND is_best_profile_for_hem = 1
     ORDER BY ${source.hash_column}, updated_at DESC
@@ -641,6 +654,9 @@ async function processBatch(batch, registry, config, options, stats) {
   const candidates = batch.filter((candidate) => !shouldSkip(existing.get(candidate.sourceResultId), options, config));
   stats.skipped += batch.length - candidates.length;
   if (!candidates.length) return;
+  // Cached results need no payload comparison, and a new ID has no prior
+  // decision to compare. Avoid wide scattered reads for both common cases.
+  await hydrateExistingDecisions(candidates, existing, config);
 
   const bridge = await bridgeMd5(candidates, config);
   const canonicalById = new Map(candidates.map((candidate) => [
@@ -656,11 +672,13 @@ async function processBatch(batch, registry, config, options, stats) {
   const canonicalHashes = [...new Set([...canonicalById.values()].filter(Boolean))];
   const primarySource = registry.find((source) => source.source_role === 'primary');
   const supplementSource = registry.find((source) => source.source_role === 'supplement');
-  const primaryByHash = await lookupPrimary(canonicalHashes, primarySource, config);
-  const flatByHash = await lookupFlat(canonicalHashes, supplementSource, config);
+  const [primaryByHash, flatByHash, tenants, eventMetadata] = await Promise.all([
+    lookupPrimary(canonicalHashes, primarySource, config),
+    lookupFlat(canonicalHashes, supplementSource, config),
+    lookupTenants(candidates, config),
+    lookupEventMetadata(candidates, config),
+  ]);
   const companies = await lookupCompanies(primaryByHash, flatByHash, config);
-  const tenants = await lookupTenants(candidates, config);
-  const eventMetadata = await lookupEventMetadata(candidates, config);
   const unresolved = candidates.filter((candidate) => {
     const canonical = canonicalById.get(candidate.sourceResultId);
     return !canonical || (!primaryByHash.has(canonical) && !flatByHash.has(canonical));

@@ -1,12 +1,62 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { changedResults, createFeedPublisher, publicationTime, resolutionRevision, resultDecision } from '../src/identity-change-feed.mjs';
-import { persistResolvedRows, readConfig, resultRow, setResultVersionFloor, shouldSkip } from '../src/identity-enrich.mjs';
+import { getExisting, hydrateExistingDecisions, persistResolvedRows, readConfig, resultRow, setResultVersionFloor, shouldSkip } from '../src/identity-enrich.mjs';
 
 const BASE = 1794300000000000n;
+
+test('corrected lookup algorithms invalidate misses cached under the prior algorithm', () => {
+  const snapshot='a'.repeat(64),registry=[];
+  const legacy=createHash('sha256').update(JSON.stringify([snapshot,registry])).digest('hex');
+  const current=resolutionRevision(snapshot,registry);
+  assert.notEqual(current,legacy);
+  assert.equal(shouldSkip({status:'not_found',reference_revision:legacy,updated_at:'2026-11-10 10:00:00'},
+    {},{changeFeedEnabled:true,referenceRevision:current}),false);
+});
+
+test('cached decisions and new IDs do not require existing payload hydration', async () => {
+  const candidates=['a','b','c'].map(value=>({sourceResultId:value.repeat(64)}));
+  const config={resultTable:'pixel.identity_results_v1',changeFeedEnabled:true,referenceRevision:'d'.repeat(64)};
+  let reads=0;
+  const existing=await getExisting(candidates,config,async sql=>{
+    reads++;
+    if(reads===1){
+      assert.ok(!sql.includes('payload'));
+      return [{source_result_id:candidates[0].sourceResultId,status:'success',updated_at:'2026-11-10 10:00:00',result_version:'1'},
+        {source_result_id:candidates[1].sourceResultId,status:'not_found',updated_at:'2026-11-10 10:00:00',result_version:'2'}];
+    }
+    return [{source_result_id:candidates[1].sourceResultId,checked_at:'2026-11-10 11:00:00',reference_revision:config.referenceRevision}];
+  });
+  const unresolved=candidates.filter(candidate=>!shouldSkip(existing.get(candidate.sourceResultId),{},config));
+  assert.deepEqual(unresolved,[candidates[2]]);
+  await hydrateExistingDecisions(unresolved,existing,config,async()=>{throw new Error('Unexpected payload read');});
+  assert.equal(reads,2);
+});
+
+test('decision hydration preserves cache clocks and the complete prior payload', async () => {
+  const id='a'.repeat(64),revision='c'.repeat(64);
+  const existing=new Map([[id,{source_result_id:id,result_version:'3',updated_at:'2026-11-10 11:00:00',reference_revision:revision}]]);
+  await hydrateExistingDecisions([{sourceResultId:id},{sourceResultId:'b'.repeat(64)}],existing,
+    {changeFeedEnabled:true,resultTable:'pixel.identity_results_v1'},async()=>[
+      {source_result_id:id,result_version:'3',updated_at:'2026-11-10 10:00:00',status:'not_found',payload_json:'{"resolved":false}'}]);
+  assert.equal(existing.get(id).updated_at,'2026-11-10 11:00:00');
+  assert.equal(existing.get(id).reference_revision,revision);
+  assert.equal(existing.get(id).payload_json,'{"resolved":false}');
+});
+
+test('missing or concurrently changed prior decisions fail before publication', async () => {
+  const id='a'.repeat(64);
+  for(const rows of [[],[{source_result_id:id,result_version:'4'}]]){
+    const existing=new Map([[id,{source_result_id:id,result_version:'3'}]]);
+    await assert.rejects(hydrateExistingDecisions([{sourceResultId:id}],existing,
+      {changeFeedEnabled:true,resultTable:'pixel.identity_results_v1'},async()=>rows),/changed during batch hydration/);
+    assert.equal(existing.get(id).result_version,'3');
+  }
+});
 function row(offset = 1n, values = {}) {
   const version = String(BASE + offset);
   return { source: 'rktad', source_result_id: 'a'.repeat(64),
@@ -51,6 +101,8 @@ test('negative graph lookups are reused only for the exact verified reference re
   assert.equal(shouldSkip(null, {}, config), false);
   assert.throws(() => readConfig({ IDENTITY_REFERENCE_REVISION: 'invalid' }), /verified/);
   assert.notEqual(resolutionRevision(revision, [{ source: 'first' }]), resolutionRevision(revision, [{ source: 'second' }]));
+  assert.notEqual(resolutionRevision(revision, []), resolutionRevision(revision, [], 'previous-rounded-primary'));
+  assert.equal(resolutionRevision(revision, []), resolutionRevision(revision, []));
   assert.equal(resolutionRevision('', []), '');
 });
 

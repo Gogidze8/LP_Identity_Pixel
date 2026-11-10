@@ -35,6 +35,23 @@ payload changes, and corrections/retractions remain publishable. Suppression
 does not silently discard successful-to-negative transitions. A lookup against
 the new verified graph is required once before a historical miss can be cached.
 
+Existing-result checks read status/version columns first. Cached decisions and
+new IDs do not fetch prior JSON payloads. Only existing candidates requiring
+re-evaluation hydrate the complete previous decision; a missing or changed version
+fails before publication. Both phases retain global FINAL and replacement-key
+filters. Consumer health covers latest results, feed and committed-frontier
+queries, retaining legacy scan-limit failures and row-limit code 158.
+
+Primary lookup keys are computed with `cityHash64()` inside ClickHouse. Never
+round-trip those UInt64 values through JavaScript JSON numbers: the source can
+emit unquoted integers beyond JavaScript's exact range. The resolver revision
+includes `exact-primary-uint64-v2`, invalidating negative decisions from the older
+lookup logic without pretending the reference dataset changed. After upgrading
+from the initial cutover image, revisit its processed interval with explicit
+`--start`/`--end` and no production checkpoint; existing successes stay retained.
+Independent primary/supplement, tenant and event-metadata reads run together;
+company/fallback selection still waits for their inputs and preserves field rules.
+
 ## Activation order
 
 1. Finish the independent data migration and legitimately verify
@@ -87,6 +104,7 @@ the new verified graph is required once before a historical miss can be cached.
 node --test test/*.mjs
 python3 -m unittest discover -s test -p test_identity_feed_bootstrap.py
 python3 scripts/test_identity_feed.py
+python3 scripts/test_existing_lookup.py
 python3 scripts/test_migration_final.py
 python3 scripts/test_fortnum_identity.py
 ```
