@@ -108,6 +108,10 @@ partitions and a 192 MiB query bound. Its fingerprint must equal the unrestricte
 reference and retain 100,000 logical replacements across partition boundaries.
 Migration verification uses smaller read blocks and one FINAL merge thread;
 it preserves global replacement semantics and the existing 4 GiB production cap.
+Raw/event tables can verify partitions independently only after their actual
+sorting and partition keys match the known layout containing the partition date.
+Identity results retain cross-partition FINAL. The fixture checks both layouts
+and rejects the partition shortcut after a schema change.
 
 ## Diagnosing lag
 

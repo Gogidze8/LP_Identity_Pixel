@@ -7,6 +7,7 @@ Snapshot copies are ordinary independent files, never cross-project hardlinks.
 """
 from pathlib import Path
 import argparse, datetime, hashlib, json, os, re, subprocess
+from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / 'migration'
@@ -61,14 +62,37 @@ def stream_copy(source_table, target_table, predicate, source='capture'):
         if result or status: raise RuntimeError('Native transfer failed; private migration/stream-errors.log')
 
 def fingerprint(table, predicate, source='capture'):
-    return rows(f'SELECT count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} WHERE {predicate}' + fingerprint_settings(source), source)[0]
+    return rows(f'SELECT count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} WHERE {predicate}' + fingerprint_settings(source, table), source)[0]
 
-def fingerprint_settings(source):
+@lru_cache(maxsize=16)
+def partition_closed_final(table):
+    """Enable partition-local deduplication only for the exact owned key layout."""
+    name = table.split()[0]
+    layouts = {
+        'pixel_identity.raw_requests': ('timestamp', 'timestamp,request_id'),
+        'pixel_identity.raw_archive': ('timestamp', 'timestamp,request_id'),
+        'pixel_identity.organized': ('timestamp', 'session_id,timestamp,request_id,hash_type,hash'),
+        'pixel_identity.rktad_sync_hit_events': ('received_at', 'correlation_key,received_at,request_id'),
+        'pixel_identity.rktad_sync_hit_events_archive': ('received_at', 'correlation_key,received_at,request_id'),
+    }
+    if name not in layouts:return False
+    database, table_name = name.split('.')
+    values = rows(f"SELECT sorting_key,partition_key FROM system.tables WHERE database='{database}' AND name='{table_name}'", 'target')
+    if len(values) != 1:return False
+    column, expected_key = layouts[name]
+    key = re.sub(r'\s+', '', values[0]['sorting_key'])
+    partition = re.sub(r'\s+', '', values[0]['partition_key'])
+    return key in (expected_key, '('+expected_key+')', 'tuple('+expected_key+')') and partition == f'toYYYYMMDD({column})'
+
+def fingerprint_settings(source, table=''):
     # Wide raw rows across many parts exceeded 4 GiB in FINAL's in-order read
     # pool. Bound its blocks and merge concurrency; keep global FINAL semantics
     # so replacement keys spanning partitions still deduplicate correctly.
     settings = ' SETTINGS max_threads=2,max_memory_usage=4294967296,max_execution_time=0'
-    return settings + (',max_final_threads=1,max_block_size=4096' if source == 'target' else '')
+    if source == 'target':
+        settings += ',max_final_threads=1,max_block_size=4096'
+        if partition_closed_final(table):settings += ',do_not_merge_across_partitions_select_final=1'
+    return settings
 
 def migrate_history():
     WORK.mkdir(mode=0o700, exist_ok=True)
@@ -93,7 +117,7 @@ def migrate_history():
             day_filter=f"toDate({column}) IN ("+','.join("'"+d+"'" for d in days)+')'
             predicate=f"{day_filter} AND ({base})"
             def grouped(table,where,source):
-                values=rows(f'SELECT toString(toDate({column})) day,count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} FINAL WHERE {where} GROUP BY day ORDER BY day' + fingerprint_settings(source),source)
+                values=rows(f'SELECT toString(toDate({column})) day,count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} FINAL WHERE {where} GROUP BY day ORDER BY day' + fingerprint_settings(source, table),source)
                 result={v.pop('day'):{k:str(x) for k,x in v.items()} for v in values}
                 return {d:result.get(d,{'n':'0','sum':'0','xor':'0'}) for d in days}
             print(json.dumps({'copying_history':original,'month':month,'days':len(days)}),flush=True)
