@@ -1,0 +1,42 @@
+{
+  "review_range_utc": {
+    "start": "2026-09-22 03:45:00",
+    "end_exclusive": "2026-09-29 03:45:00"
+  },
+  "tokens": [
+    "startupdirectoryresearchbot/",
+    "paloaltonetworksbot/",
+    "evolizescanner/",
+    "launchscanner/",
+    "cloudflarebrowserrenderingcrawler/",
+    "uxxraybot/",
+    "pagesourcesearchbot/",
+    "dealerdealappbot/",
+    "adsbot-google",
+    "cocolyzebot/",
+    "klaviyoaibot/",
+    "jobboersebot"
+  ],
+  "cdn_rule": {
+    "action": "block",
+    "enabled": true,
+    "description": "Identity: explicit zero-hash crawler/scanner signatures reviewed 2026-09-29",
+    "ref": "identity_crawlers_20260929",
+    "expression": "(http.host eq \"cdn.rktad.com\" and http.request.uri.path in {\"/sync/resolve\" \"/id\" \"/id/\"} and (lower(http.user_agent) contains \"startupdirectoryresearchbot/\" or lower(http.user_agent) contains \"paloaltonetworksbot/\" or lower(http.user_agent) contains \"evolizescanner/\" or lower(http.user_agent) contains \"launchscanner/\" or lower(http.user_agent) contains \"cloudflarebrowserrenderingcrawler/\" or lower(http.user_agent) contains \"uxxraybot/\" or lower(http.user_agent) contains \"pagesourcesearchbot/\" or lower(http.user_agent) contains \"dealerdealappbot/\" or lower(http.user_agent) contains \"adsbot-google\" or lower(http.user_agent) contains \"cocolyzebot/\" or lower(http.user_agent) contains \"klaviyoaibot/\" or lower(http.user_agent) contains \"jobboersebot\"))"
+  },
+  "fortnum_ruleset": {
+    "name": "Fortnum identity protections",
+    "description": "Exact identity-host and endpoint scope only",
+    "kind": "zone",
+    "phase": "http_request_firewall_custom",
+    "rules": [
+      {
+        "action": "block",
+        "enabled": true,
+        "description": "Fortnum identity only: existing CDN bot protections plus reviewed crawler signatures",
+        "ref": "fortnum_identity_bots_20260929",
+        "expression": "(http.host eq \"fortnum.leadpipe.com\" and http.request.uri.path in {\"/sync/resolve\" \"/id\" \"/id/\"} and (ip.src in $datasdk_blocked_ips or cf.client.bot or any(http.request.headers[\"sec-ch-ua\"][*] contains \"HeadlessChrome\") or lower(http.user_agent) contains \"screaming frog\" or lower(http.user_agent) contains \"sogou web spider\" or lower(http.user_agent) contains \"searchatlas\" or lower(http.user_agent) contains \"amazonbot\" or lower(http.user_agent) contains \"meta-externalagent\" or lower(http.user_agent) contains \"meta-webindexer\" or lower(http.user_agent) contains \"meta-externalads\" or lower(http.user_agent) contains \"claudebot\" or lower(http.user_agent) contains \"ev-crawler\" or lower(http.user_agent) contains \"headlesschrome\" or lower(http.user_agent) contains \"lotlinxbot\" or lower(http.user_agent) contains \"pinterestbot\" or lower(http.user_agent) contains \"yandex\" or lower(http.user_agent) contains \"ahrefs\" or lower(http.user_agent) contains \"shapbot\" or lower(http.user_agent) contains \"duckassist\" or lower(http.user_agent) contains \"amazonproductdiscovery\" or lower(http.user_agent) contains \"amzn-searchbot\" or lower(http.user_agent) contains \"shopifycrawler\" or lower(http.user_agent) contains \"bitsightbot\" or lower(http.user_agent) contains \"yisouspider\" or lower(http.user_agent) contains \"360spider\" or lower(http.user_agent) contains \"querit-searchbot\" or lower(http.user_agent) contains \"perplexitybot\" or lower(http.user_agent) contains \"datadogsynthetics\" or lower(http.user_agent) contains \"smarshbot\" or lower(http.user_agent) contains \"amazon-kendra\" or lower(http.user_agent) contains \"nextrollpixelcrawler\" or lower(http.user_agent) contains \"amazon-quick-on-behalf\" or lower(http.user_agent) contains \"consentproscanner\" or lower(http.user_agent) contains \"promptingbot\" or lower(http.user_agent) contains \"elevenlabsbot\" or lower(http.user_agent) contains \"gradelayerbot\" or lower(http.user_agent) contains \"hootmonitor\" or lower(http.user_agent) contains \"exasearchbot\" or lower(http.user_agent) contains \"bytespider\" or lower(http.user_agent) contains \"googlebot\" or lower(http.user_agent) contains \"jscrawler\" or lower(http.user_agent) contains \"reflectionbot\" or lower(http.user_agent) contains \"brightedge\" or lower(http.user_agent) contains \"tiktokspider\" or lower(http.user_agent) contains \"grafanasyntheticmonitoring\" or lower(http.user_agent) contains \"startupdirectoryresearchbot/\" or lower(http.user_agent) contains \"paloaltonetworksbot/\" or lower(http.user_agent) contains \"evolizescanner/\" or lower(http.user_agent) contains \"launchscanner/\" or lower(http.user_agent) contains \"cloudflarebrowserrenderingcrawler/\" or lower(http.user_agent) contains \"uxxraybot/\" or lower(http.user_agent) contains \"pagesourcesearchbot/\" or lower(http.user_agent) contains \"dealerdealappbot/\" or lower(http.user_agent) contains \"adsbot-google\" or lower(http.user_agent) contains \"cocolyzebot/\" or lower(http.user_agent) contains \"klaviyoaibot/\" or lower(http.user_agent) contains \"jobboersebot\"))"
+      }
+    ]
+  }
+}

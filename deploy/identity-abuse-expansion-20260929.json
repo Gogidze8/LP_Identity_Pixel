@@ -1,0 +1,772 @@
+{
+  "window_utc": {
+    "start": "2026-09-15 03:57:00",
+    "end_exclusive": "2026-09-29 03:57:00"
+  },
+  "items": [
+    {
+      "ip": "173.73.173.100",
+      "comment": "2026-09-29 rapid inventory crawls; 3767 requests; 2 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.67.157",
+      "comment": "2026-09-29 rotating nine ua scan; 2646 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.230.165",
+      "comment": "2026-09-29 rotating nine ua scan; 2512 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.23",
+      "comment": "2026-09-29 rotating nine ua scan; 2486 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.43",
+      "comment": "2026-09-29 rotating nine ua scan; 2451 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.131",
+      "comment": "2026-09-29 rotating nine ua scan; 2272 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.26",
+      "comment": "2026-09-29 rotating nine ua scan; 2213 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.19",
+      "comment": "2026-09-29 rotating nine ua scan; 2132 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.124",
+      "comment": "2026-09-29 rotating nine ua scan; 2119 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "52.38.97.170",
+      "comment": "2026-09-29 recurring linux crawls; 2080 requests; 7 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "54.70.53.60",
+      "comment": "2026-09-29 single ua cross site scanner; 2041 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.142",
+      "comment": "2026-09-29 rotating nine ua scan; 2040 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.70.83",
+      "comment": "2026-09-29 rotating nine ua scan; 1959 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "85.210.241.4",
+      "comment": "2026-09-29 rotating nine ua scan; 1944 requests; 11 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "178.128.159.137",
+      "comment": "2026-09-29 ten minute search loop; 1934 requests; 9 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.70.60",
+      "comment": "2026-09-29 rotating nine ua scan; 1930 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "52.34.76.65",
+      "comment": "2026-09-29 single ua cross site scanner; 1916 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "54.71.187.124",
+      "comment": "2026-09-29 single ua cross site scanner; 1903 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.67.169",
+      "comment": "2026-09-29 rotating nine ua scan; 1891 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "54.70.190.91",
+      "comment": "2026-09-29 fresh browser cross site scanner; 1864 requests; 12 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.83",
+      "comment": "2026-09-29 rotating nine ua scan; 1840 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.12",
+      "comment": "2026-09-29 rotating nine ua scan; 1833 requests; 13 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.49",
+      "comment": "2026-09-29 rotating nine ua scan; 1820 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.90",
+      "comment": "2026-09-29 rotating nine ua scan; 1808 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.200",
+      "comment": "2026-09-29 rotating nine ua scan; 1788 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "85.210.240.79",
+      "comment": "2026-09-29 rotating nine ua scan; 1771 requests; 12 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.16",
+      "comment": "2026-09-29 rotating nine ua scan; 1770 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.27",
+      "comment": "2026-09-29 rotating nine ua scan; 1768 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.12",
+      "comment": "2026-09-29 rotating nine ua scan; 1742 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.208",
+      "comment": "2026-09-29 rotating nine ua scan; 1738 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "205.169.39.57",
+      "comment": "2026-09-29 four ua scanner; 1734 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.15",
+      "comment": "2026-09-29 rotating nine ua scan; 1729 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.45",
+      "comment": "2026-09-29 rotating nine ua scan; 1719 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.33",
+      "comment": "2026-09-29 rotating nine ua scan; 1711 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.77",
+      "comment": "2026-09-29 rotating nine ua scan; 1694 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.12",
+      "comment": "2026-09-29 rotating nine ua scan; 1692 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.13",
+      "comment": "2026-09-29 rotating nine ua scan; 1688 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.9",
+      "comment": "2026-09-29 rotating nine ua scan; 1686 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.71",
+      "comment": "2026-09-29 rotating nine ua scan; 1679 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "128.85.97.37",
+      "comment": "2026-09-29 rotating nine ua scan; 1665 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.0",
+      "comment": "2026-09-29 rotating nine ua scan; 1652 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.9",
+      "comment": "2026-09-29 rotating nine ua scan; 1643 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.18",
+      "comment": "2026-09-29 rotating nine ua scan; 1638 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.4",
+      "comment": "2026-09-29 rotating nine ua scan; 1635 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.33",
+      "comment": "2026-09-29 rotating nine ua scan; 1633 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.8",
+      "comment": "2026-09-29 rotating nine ua scan; 1626 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.2",
+      "comment": "2026-09-29 rotating nine ua scan; 1621 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.35",
+      "comment": "2026-09-29 rotating nine ua scan; 1615 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.17",
+      "comment": "2026-09-29 rotating nine ua scan; 1599 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.20",
+      "comment": "2026-09-29 rotating nine ua scan; 1590 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.41",
+      "comment": "2026-09-29 rotating nine ua scan; 1579 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.204",
+      "comment": "2026-09-29 rotating nine ua scan; 1574 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.230.151",
+      "comment": "2026-09-29 rotating nine ua scan; 1541 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.5",
+      "comment": "2026-09-29 rotating nine ua scan; 1532 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.70.50",
+      "comment": "2026-09-29 rotating nine ua scan; 1529 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.1",
+      "comment": "2026-09-29 rotating nine ua scan; 1527 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.93",
+      "comment": "2026-09-29 rotating nine ua scan; 1505 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.147",
+      "comment": "2026-09-29 rotating nine ua scan; 1487 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.19.0",
+      "comment": "2026-09-29 rotating nine ua scan; 1420 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.97",
+      "comment": "2026-09-29 rotating nine ua scan; 1379 requests; 13 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.69",
+      "comment": "2026-09-29 rotating nine ua scan; 1321 requests; 12 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.37",
+      "comment": "2026-09-29 rotating nine ua scan; 1314 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.67.143",
+      "comment": "2026-09-29 rotating nine ua scan; 1314 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.87",
+      "comment": "2026-09-29 rotating nine ua scan; 1289 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.184",
+      "comment": "2026-09-29 rotating nine ua scan; 1283 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.70.43",
+      "comment": "2026-09-29 rotating nine ua scan; 1280 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.1",
+      "comment": "2026-09-29 rotating nine ua scan; 1266 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.104",
+      "comment": "2026-09-29 rotating nine ua scan; 1246 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.19.14",
+      "comment": "2026-09-29 rotating nine ua scan; 1229 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.67.135",
+      "comment": "2026-09-29 rotating nine ua scan; 1216 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.19.12",
+      "comment": "2026-09-29 rotating nine ua scan; 1212 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "85.210.241.14",
+      "comment": "2026-09-29 rotating nine ua scan; 1201 requests; 11 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "85.210.241.13",
+      "comment": "2026-09-29 rotating nine ua scan; 1184 requests; 12 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "35.189.118.52",
+      "comment": "2026-09-29 chrome91 recurring crawls; 1176 requests; 11 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.19.35",
+      "comment": "2026-09-29 rotating nine ua scan; 1138 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "85.210.241.8",
+      "comment": "2026-09-29 rotating nine ua scan; 1135 requests; 11 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "108.165.113.10",
+      "comment": "2026-09-29 porter repeat browser churn; 1129 requests; 9 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "85.210.240.70",
+      "comment": "2026-09-29 rotating nine ua scan; 1125 requests; 10 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.19.31",
+      "comment": "2026-09-29 rotating nine ua scan; 1102 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.70.11",
+      "comment": "2026-09-29 rotating nine ua scan; 1093 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.230.139",
+      "comment": "2026-09-29 rotating nine ua scan; 1083 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.102",
+      "comment": "2026-09-29 rotating nine ua scan; 1080 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.67.139",
+      "comment": "2026-09-29 rotating nine ua scan; 1074 requests; 13 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "172.186.9.0",
+      "comment": "2026-09-29 rotating nine ua scan; 1053 requests; 11 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.103",
+      "comment": "2026-09-29 rotating nine ua scan; 1047 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.38",
+      "comment": "2026-09-29 rotating nine ua scan; 1047 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "51.54.38.126",
+      "comment": "2026-09-29 rotating nine ua scan; 1035 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.81",
+      "comment": "2026-09-29 rotating nine ua scan; 1033 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "9.169.121.179",
+      "comment": "2026-09-29 rotating nine ua scan; 1009 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "172.186.8.64",
+      "comment": "2026-09-29 rotating nine ua scan; 1004 requests; 10 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.181",
+      "comment": "2026-09-29 rotating nine ua scan; 996 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.68.52",
+      "comment": "2026-09-29 rotating nine ua scan; 983 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.19.38",
+      "comment": "2026-09-29 rotating nine ua scan; 979 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "172.186.8.134",
+      "comment": "2026-09-29 rotating nine ua scan; 976 requests; 11 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.66",
+      "comment": "2026-09-29 rotating nine ua scan; 972 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.42",
+      "comment": "2026-09-29 rotating nine ua scan; 964 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.228",
+      "comment": "2026-09-29 rotating nine ua scan; 960 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "9.169.124.5",
+      "comment": "2026-09-29 rotating nine ua scan; 953 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.105",
+      "comment": "2026-09-29 rotating nine ua scan; 949 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "172.186.8.157",
+      "comment": "2026-09-29 rotating nine ua scan; 947 requests; 13 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.40",
+      "comment": "2026-09-29 rotating nine ua scan; 945 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.64",
+      "comment": "2026-09-29 rotating nine ua scan; 931 requests; 12 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.79",
+      "comment": "2026-09-29 rotating nine ua scan; 915 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.179.70.8",
+      "comment": "2026-09-29 rotating nine ua scan; 902 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.32",
+      "comment": "2026-09-29 rotating nine ua scan; 888 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.19.45",
+      "comment": "2026-09-29 rotating nine ua scan; 885 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "9.169.124.71",
+      "comment": "2026-09-29 rotating nine ua scan; 881 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "172.186.8.156",
+      "comment": "2026-09-29 rotating nine ua scan; 876 requests; 12 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.153.63",
+      "comment": "2026-09-29 rotating nine ua scan; 860 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "34.105.172.96",
+      "comment": "2026-09-29 chrome91 recurring crawls; 851 requests; 8 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.230.170",
+      "comment": "2026-09-29 rotating nine ua scan; 837 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "135.232.20.86",
+      "comment": "2026-09-29 rotating nine ua scan; 807 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "9.169.124.16",
+      "comment": "2026-09-29 rotating nine ua scan; 787 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "51.54.38.123",
+      "comment": "2026-09-29 rotating nine ua scan; 784 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.156",
+      "comment": "2026-09-29 rotating nine ua scan; 779 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "51.54.38.120",
+      "comment": "2026-09-29 rotating nine ua scan; 755 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.158",
+      "comment": "2026-09-29 rotating nine ua scan; 745 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "34.213.250.221",
+      "comment": "2026-09-29 single ua cross site scanner; 743 requests; 12 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.104",
+      "comment": "2026-09-29 rotating nine ua scan; 725 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.152.84.30",
+      "comment": "2026-09-29 rotating nine ua scan; 721 requests; 15 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "62.10.205.21",
+      "comment": "2026-09-29 rotating nine ua scan; 703 requests; 13 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.231.49",
+      "comment": "2026-09-29 rotating nine ua scan; 697 requests; 13 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "72.153.216.187",
+      "comment": "2026-09-29 rotating nine ua scan; 653 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "51.54.38.112",
+      "comment": "2026-09-29 rotating nine ua scan; 632 requests; 14 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "34.216.231.65",
+      "comment": "2026-09-29 single ua cross site scanner; 523 requests; 11 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "45.150.16.158",
+      "comment": "2026-09-29 rotating three os firefox scan; 362 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "68.170.3.47",
+      "comment": "2026-09-29 rotating three os firefox scan; 226 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "89.32.126.69",
+      "comment": "2026-09-29 rotating three os firefox scan; 224 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "91.192.240.81",
+      "comment": "2026-09-29 rotating three os firefox scan; 222 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "207.135.203.46",
+      "comment": "2026-09-29 rotating three os firefox scan; 215 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "185.238.214.171",
+      "comment": "2026-09-29 rotating three os firefox scan; 198 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "207.135.201.159",
+      "comment": "2026-09-29 rotating three os firefox scan; 195 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.114.54.141",
+      "comment": "2026-09-29 rotating three os firefox scan; 194 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "195.222.126.8",
+      "comment": "2026-09-29 rotating three os firefox scan; 178 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "45.150.16.100",
+      "comment": "2026-09-29 rotating three os firefox scan; 178 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "185.238.215.12",
+      "comment": "2026-09-29 rotating three os firefox scan; 166 requests; 4 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "68.170.3.181",
+      "comment": "2026-09-29 rotating three os firefox scan; 157 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "92.113.219.14",
+      "comment": "2026-09-29 rotating three os firefox scan; 147 requests; 7 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "175.110.73.10",
+      "comment": "2026-09-29 rotating three os firefox scan; 147 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "204.252.85.15",
+      "comment": "2026-09-29 rotating three os firefox scan; 146 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "175.110.73.117",
+      "comment": "2026-09-29 rotating three os firefox scan; 144 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "45.150.17.3",
+      "comment": "2026-09-29 rotating three os firefox scan; 142 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "62.164.255.25",
+      "comment": "2026-09-29 rotating three os firefox scan; 141 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "45.199.149.124",
+      "comment": "2026-09-29 rotating three os firefox scan; 140 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "45.134.95.186",
+      "comment": "2026-09-29 rotating three os firefox scan; 138 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "176.46.132.141",
+      "comment": "2026-09-29 rotating three os firefox scan; 136 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "106.75.7.170",
+      "comment": "2026-09-29 recurring loader bursts; 134 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "185.238.214.31",
+      "comment": "2026-09-29 rotating three os firefox scan; 133 requests; 4 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.114.54.210",
+      "comment": "2026-09-29 rotating three os firefox scan; 127 requests; 7 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "46.37.98.203",
+      "comment": "2026-09-29 rotating three os firefox scan; 125 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "185.238.214.79",
+      "comment": "2026-09-29 rotating three os firefox scan; 122 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "45.134.92.125",
+      "comment": "2026-09-29 rotating three os firefox scan; 115 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "54.37.158.197",
+      "comment": "2026-09-29 recurring loader bursts; 109 requests; 3 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "176.46.140.44",
+      "comment": "2026-09-29 rotating three os firefox scan; 109 requests; 4 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "46.203.165.228",
+      "comment": "2026-09-29 rotating three os firefox scan; 107 requests; 3 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "74.114.54.56",
+      "comment": "2026-09-29 rotating three os firefox scan; 107 requests; 6 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "206.206.70.40",
+      "comment": "2026-09-29 rotating three os firefox scan; 105 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "5.102.106.82",
+      "comment": "2026-09-29 rotating three os firefox scan; 105 requests; 4 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "68.170.3.161",
+      "comment": "2026-09-29 rotating three os firefox scan; 102 requests; 5 UTC dates; no captured identity hashes"
+    },
+    {
+      "ip": "176.46.145.161",
+      "comment": "2026-09-29 rotating three os firefox scan; 101 requests; 5 UTC dates; no captured identity hashes"
+    }
+  ],
+  "scoped_ips": [
+    "104.28.153.104",
+    "104.28.153.105",
+    "104.28.153.106",
+    "104.28.153.107",
+    "104.28.153.108",
+    "104.28.153.119",
+    "104.28.153.123",
+    "104.28.153.124",
+    "104.28.153.125",
+    "104.28.153.126",
+    "104.28.153.128",
+    "104.28.153.130",
+    "104.28.153.131",
+    "104.28.153.132",
+    "104.28.153.133",
+    "104.28.153.136",
+    "104.28.153.138",
+    "104.28.153.139",
+    "104.28.153.140",
+    "104.28.153.151",
+    "104.28.153.152",
+    "104.28.153.153",
+    "104.28.153.154",
+    "104.28.153.155",
+    "104.28.153.53",
+    "104.28.153.54",
+    "104.28.153.55",
+    "104.28.153.56",
+    "104.28.153.67",
+    "104.28.153.69",
+    "104.28.153.70",
+    "104.28.153.71",
+    "104.28.153.76",
+    "104.28.153.77",
+    "104.28.153.78",
+    "104.28.153.79",
+    "104.28.153.80",
+    "104.28.153.81",
+    "104.28.153.83",
+    "104.28.153.84",
+    "104.28.153.85",
+    "104.28.153.86",
+    "104.28.153.87",
+    "104.28.153.88",
+    "104.28.153.89",
+    "104.28.153.92",
+    "104.28.153.93",
+    "104.28.153.95",
+    "104.28.153.96",
+    "104.28.153.97",
+    "104.28.153.98",
+    "104.28.157.232",
+    "104.28.157.233",
+    "104.28.157.81",
+    "104.28.157.82",
+    "104.28.157.83",
+    "104.28.160.121",
+    "104.28.160.64",
+    "104.28.160.65",
+    "104.28.160.66",
+    "104.28.160.67",
+    "104.28.161.132",
+    "104.28.163.210",
+    "104.28.163.211",
+    "104.28.163.212",
+    "104.28.163.213",
+    "104.28.163.214",
+    "104.28.163.77",
+    "104.28.163.78",
+    "104.28.163.81",
+    "104.28.165.11",
+    "104.28.165.114",
+    "104.28.165.12",
+    "104.28.165.13",
+    "104.28.165.14",
+    "104.28.165.15",
+    "104.28.165.17",
+    "104.28.165.18",
+    "104.28.165.19",
+    "104.28.165.20",
+    "104.28.165.21",
+    "104.28.165.229",
+    "104.28.165.230",
+    "104.28.165.231",
+    "104.28.165.232",
+    "104.28.165.69",
+    "104.28.165.70",
+    "104.28.165.71",
+    "104.28.165.74",
+    "104.28.166.118",
+    "104.28.166.119",
+    "104.28.166.120",
+    "104.28.166.121",
+    "104.28.166.236",
+    "104.28.166.237",
+    "104.28.166.238",
+    "104.28.166.240",
+    "104.28.166.62",
+    "104.28.166.65",
+    "104.28.166.66"
+  ],
+  "scoped_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+  "cdn_rule_id": "9edc225f91154678bd4f91311b7aca1d",
+  "cdn_rule_patch": {
+    "action": "block",
+    "enabled": true,
+    "ref": "identity_crawlers_20260929",
+    "description": "Identity: reviewed crawler signatures and exact shared-IP automation fingerprint",
+    "expression": "((http.host eq \"cdn.rktad.com\" and http.request.uri.path in {\"/sync/resolve\" \"/id\" \"/id/\"} and (lower(http.user_agent) contains \"startupdirectoryresearchbot/\" or lower(http.user_agent) contains \"paloaltonetworksbot/\" or lower(http.user_agent) contains \"evolizescanner/\" or lower(http.user_agent) contains \"launchscanner/\" or lower(http.user_agent) contains \"cloudflarebrowserrenderingcrawler/\" or lower(http.user_agent) contains \"uxxraybot/\" or lower(http.user_agent) contains \"pagesourcesearchbot/\" or lower(http.user_agent) contains \"dealerdealappbot/\" or lower(http.user_agent) contains \"adsbot-google\" or lower(http.user_agent) contains \"cocolyzebot/\" or lower(http.user_agent) contains \"klaviyoaibot/\" or lower(http.user_agent) contains \"jobboersebot\")) or (http.host eq \"cdn.rktad.com\" and http.request.uri.path in {\"/sync/resolve\" \"/id\" \"/id/\"} and (ip.src in {104.28.153.104 104.28.153.105 104.28.153.106 104.28.153.107 104.28.153.108 104.28.153.119 104.28.153.123 104.28.153.124 104.28.153.125 104.28.153.126 104.28.153.128 104.28.153.130 104.28.153.131 104.28.153.132 104.28.153.133 104.28.153.136 104.28.153.138 104.28.153.139 104.28.153.140 104.28.153.151 104.28.153.152 104.28.153.153 104.28.153.154 104.28.153.155 104.28.153.53 104.28.153.54 104.28.153.55 104.28.153.56 104.28.153.67 104.28.153.69 104.28.153.70 104.28.153.71 104.28.153.76 104.28.153.77 104.28.153.78 104.28.153.79 104.28.153.80 104.28.153.81 104.28.153.83 104.28.153.84 104.28.153.85 104.28.153.86 104.28.153.87 104.28.153.88 104.28.153.89 104.28.153.92 104.28.153.93 104.28.153.95 104.28.153.96 104.28.153.97 104.28.153.98 104.28.157.232 104.28.157.233 104.28.157.81 104.28.157.82 104.28.157.83 104.28.160.121 104.28.160.64 104.28.160.65 104.28.160.66 104.28.160.67 104.28.161.132 104.28.163.210 104.28.163.211 104.28.163.212 104.28.163.213 104.28.163.214 104.28.163.77 104.28.163.78 104.28.163.81 104.28.165.11 104.28.165.114 104.28.165.12 104.28.165.13 104.28.165.14 104.28.165.15 104.28.165.17 104.28.165.18 104.28.165.19 104.28.165.20 104.28.165.21 104.28.165.229 104.28.165.230 104.28.165.231 104.28.165.232 104.28.165.69 104.28.165.70 104.28.165.71 104.28.165.74 104.28.166.118 104.28.166.119 104.28.166.120 104.28.166.121 104.28.166.236 104.28.166.237 104.28.166.238 104.28.166.240 104.28.166.62 104.28.166.65 104.28.166.66} and http.user_agent eq \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36\" and not any(http.request.headers[\"sec-ch-ua\"][*] ne \"\"))))"
+  },
+  "fortnum_rule_add": {
+    "action": "block",
+    "enabled": true,
+    "ref": "identity_shared_ip_fingerprint_20260929",
+    "description": "Fortnum identity: reviewed shared IPs with exact automation browser fingerprint",
+    "expression": "(http.host eq \"fortnum.leadpipe.com\" and http.request.uri.path in {\"/sync/resolve\" \"/id\" \"/id/\"} and (ip.src in {104.28.153.104 104.28.153.105 104.28.153.106 104.28.153.107 104.28.153.108 104.28.153.119 104.28.153.123 104.28.153.124 104.28.153.125 104.28.153.126 104.28.153.128 104.28.153.130 104.28.153.131 104.28.153.132 104.28.153.133 104.28.153.136 104.28.153.138 104.28.153.139 104.28.153.140 104.28.153.151 104.28.153.152 104.28.153.153 104.28.153.154 104.28.153.155 104.28.153.53 104.28.153.54 104.28.153.55 104.28.153.56 104.28.153.67 104.28.153.69 104.28.153.70 104.28.153.71 104.28.153.76 104.28.153.77 104.28.153.78 104.28.153.79 104.28.153.80 104.28.153.81 104.28.153.83 104.28.153.84 104.28.153.85 104.28.153.86 104.28.153.87 104.28.153.88 104.28.153.89 104.28.153.92 104.28.153.93 104.28.153.95 104.28.153.96 104.28.153.97 104.28.153.98 104.28.157.232 104.28.157.233 104.28.157.81 104.28.157.82 104.28.157.83 104.28.160.121 104.28.160.64 104.28.160.65 104.28.160.66 104.28.160.67 104.28.161.132 104.28.163.210 104.28.163.211 104.28.163.212 104.28.163.213 104.28.163.214 104.28.163.77 104.28.163.78 104.28.163.81 104.28.165.11 104.28.165.114 104.28.165.12 104.28.165.13 104.28.165.14 104.28.165.15 104.28.165.17 104.28.165.18 104.28.165.19 104.28.165.20 104.28.165.21 104.28.165.229 104.28.165.230 104.28.165.231 104.28.165.232 104.28.165.69 104.28.165.70 104.28.165.71 104.28.165.74 104.28.166.118 104.28.166.119 104.28.166.120 104.28.166.121 104.28.166.236 104.28.166.237 104.28.166.238 104.28.166.240 104.28.166.62 104.28.166.65 104.28.166.66} and http.user_agent eq \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36\" and not any(http.request.headers[\"sec-ch-ua\"][*] ne \"\")))"
+  },
+  "counts": {
+    "new_ip_blocks": 160,
+    "new_ip_block_requests": 179919,
+    "new_scoped_ips": 100,
+    "scoped_matching_requests": 123851
+  }
+}

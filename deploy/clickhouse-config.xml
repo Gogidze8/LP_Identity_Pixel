@@ -1,0 +1,24 @@
+<clickhouse>
+  <listen_host>0.0.0.0</listen_host>
+  <max_server_memory_usage>68719476736</max_server_memory_usage>
+  <max_concurrent_queries>64</max_concurrent_queries>
+  <background_pool_size>4</background_pool_size>
+  <background_move_pool_size>2</background_move_pool_size>
+  <background_schedule_pool_size>16</background_schedule_pool_size>
+  <background_buffer_flush_schedule_pool_size>4</background_buffer_flush_schedule_pool_size>
+  <background_message_broker_schedule_pool_size>4</background_message_broker_schedule_pool_size>
+  <background_distributed_schedule_pool_size>4</background_distributed_schedule_pool_size>
+  <merge_tree>
+    <number_of_free_entries_in_pool_to_execute_mutation>4</number_of_free_entries_in_pool_to_execute_mutation>
+    <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
+    <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>4</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+  </merge_tree>
+  <logger><level>warning</level><size>20M</size><count>3</count></logger>
+  <query_log><ttl>event_date + INTERVAL 14 DAY DELETE</ttl></query_log>
+  <part_log><ttl>event_date + INTERVAL 14 DAY DELETE</ttl></part_log>
+  <text_log remove="remove"/>
+  <trace_log remove="remove"/>
+  <metric_log remove="remove"/>
+  <asynchronous_metric_log remove="remove"/>
+  <backups><allowed_path>/var/lib/clickhouse/backups/</allowed_path></backups>
+</clickhouse>

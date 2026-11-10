@@ -1,0 +1,4 @@
+*
+!scripts
+!scripts/backup.py
+!Dockerfile.backup

@@ -1,0 +1,9 @@
+secrets/
+logs/
+state/
+backups/
+*.env
+exports/
+__pycache__/
+data/
+migration/

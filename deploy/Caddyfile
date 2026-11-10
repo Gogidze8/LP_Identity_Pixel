@@ -1,0 +1,32 @@
+{
+    admin 127.0.0.1:2019
+    auto_https off
+}
+:8080 {
+    handle /healthz {
+        respond "ok" 200
+    }
+    @identity host cdn.rktad.com fortnum.leadpipe.com
+    handle @identity {
+        reverse_proxy identity-pixel-capture:8876 {
+            header_up X-Origin-Peer-IP {remote_host}
+            header_up X-Origin-Scheme https
+        }
+        header {
+            X-Content-Type-Options nosniff
+            Referrer-Policy no-referrer
+            Strict-Transport-Security "max-age=31536000; includeSubDomains"
+            -Server
+        }
+    }
+    handle {
+        respond 404
+    }
+    log {
+        output file /data/identity-access.log {
+            roll_size 250mb
+            roll_keep 20
+        }
+        format json
+    }
+}

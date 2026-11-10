@@ -1,0 +1,57 @@
+{
+  "window_utc": {
+    "start": "2026-09-15 03:57:00",
+    "end_exclusive": "2026-09-29 03:57:00"
+  },
+  "account_id": "282cfc7c84b93e2a70afa96c45352cf4",
+  "list_id": "99d3025ac1104d179e46edad50526cd7",
+  "operation": "append_items",
+  "items": [
+    {
+      "ip": "68.66.120.74",
+      "comment": "2026-09-29 2460 fresh-browser signup repeats in 8h; active Sep23-26; zero identity hashes"
+    },
+    {
+      "ip": "68.66.118.5",
+      "comment": "2026-09-29 372 fresh-browser signup repeats plus login cycles; active Sep22-25; zero identity hashes"
+    },
+    {
+      "ip": "64.62.252.170",
+      "comment": "2026-09-29 Recurring inventory crawler over 14-day window;1427 loads,1246 browsers;zero identity hashes"
+    },
+    {
+      "ip": "35.245.210.234",
+      "comment": "2026-09-29 Recurring crawl bursts on 14 dates;472 loads,392 gaps<=2s;zero identity hashes"
+    },
+    {
+      "ip": "44.252.177.102",
+      "comment": "2026-09-29 Recurring crawls Sep18/20/22;941 loads,755 gaps<=2s;zero identity hashes"
+    },
+    {
+      "ip": "172.252.65.16",
+      "comment": "2026-09-29 Recurring Porter mrln reload fleet over Sep15-28;fresh-browser churn;zero identity hashes"
+    },
+    {
+      "ip": "172.252.65.35",
+      "comment": "2026-09-29 Recurring Porter mrln reload fleet over Sep15-28;fresh-browser churn;zero identity hashes"
+    },
+    {
+      "ip": "172.252.65.105",
+      "comment": "2026-09-29 Recurring Porter mrln reload fleet over Sep15-28;fresh-browser churn;zero identity hashes"
+    },
+    {
+      "ip": "185.177.26.205",
+      "comment": "2026-09-29 Recurring Porter mrln reload fleet over Sep15-28;fresh-browser churn;zero identity hashes"
+    },
+    {
+      "ip": "185.177.26.138",
+      "comment": "2026-09-29 Recurring Porter mrln reload fleet over Sep15-28;fresh-browser churn;zero identity hashes"
+    },
+    {
+      "ip": "185.177.26.31",
+      "comment": "2026-09-29 Recurring Porter mrln reload fleet over Sep15-28;fresh-browser churn;zero identity hashes"
+    }
+  ],
+  "evidence": "backups/identity-repeat-ips-20260929/",
+  "deduplicated_identity_requests": 76847
+}

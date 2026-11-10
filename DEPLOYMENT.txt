@@ -1,0 +1,65 @@
+PIXEL IDENTITY — migration handoff, verified 2026-11-10 18:40 UTC
+
+READ FIRST: docs/HANDOFF.md is the current migration inventory and remaining work.
+docs/STANDALONE.md describes the intended final architecture, not completed cutover.
+The absence of state/standalone-ready.json means migration has not been signed off.
+
+DO NOT run an unrestricted docker compose up/recreate yet. Private capture.env and
+worker.env already target the new ClickHouse, while the existing live containers
+retain their old environment. The staged worker still has host networking and
+cannot use the new Compose DNS endpoint until its networking is changed. Restarting
+from the staged files now can disconnect production or resolve against partial data.
+Do not start a second replay/resolver writer or replace state/progress.json.
+
+CURRENT PRODUCTION
+- Capture/worker: identity-pixel/app:1.0.0, still serving the original deployment.
+- Public hosts: cdn.rktad.com and fortnum.leadpipe.com via shared VPS Caddy to
+  127.0.0.1:8875 -> capture:8876. No form/IP hosts are accepted.
+- Capture DB: ip2company-clickhouse, 172.30.87.11:8123 / host 127.0.0.1:8124.
+- Resolver reference/results DB: host ClickHouse, 127.0.0.1:8123.
+- Capture is attached to rktad-backend and the new identity private network.
+  Worker still uses host networking. These are pending separation work.
+
+NEW OWNED SERVICES
+- ClickHouse: identity-pixel-clickhouse, official 26.1.2.11-alpine, digest pinned
+  in compose.yaml. Data ./data/clickhouse; logs ./data/clickhouse-logs.
+  Internal http://clickhouse:8123, native 9000, private IP 172.30.88.2.
+  No public/host database port publication. UID/GID 1000:1000; 72 GiB container
+  limit, 64 GiB server limit, 8 CPUs. Schema/config details: docs/HANDOFF.md.
+- db-init: schema/scoped grants, one-shot. It does not restore reference data.
+- edge: own Caddy on host 127.0.0.1:8874 -> 8080; currently proxies old capture.
+- tunnel: own Cloudflare connector, healthy, public DNS not switched.
+  It is an optional ingress choice, not a ClickHouse or B2 requirement.
+- backup: own image built and one-shot backups tested; daemon not yet deployed.
+  New private B2 bucket: leadpipe-identity-pixel-production.
+
+SAFE INSPECTION (does not reconcile staged configuration)
+  docker compose ps
+  docker compose logs --tail 30 worker
+  docker compose exec -T clickhouse clickhouse-client --config-file /run/secrets/admin-client.xml --query 'SELECT version()'
+  tail -n 5 migration/graph-copy.log migration/history-copy.log migration/results-copy.log
+Inspect migration manifests/checkpoints privately. Never print secrets, raw env,
+full docker inspect output, or interpolated docker compose config.
+
+OPERATING INVARIANTS
+Preserve provider JavaScript, UUID/u validation, geo gate, pppid/run/browser
+association, raw hash case, JSONL, and acknowledged checkpoints. Only the resolver
+performs graph enrichment. Replay/resolver/monitor cadence stays five minutes;
+daily backfill stays 03:17 UTC. Preserve backfill-schedule.json and progress.json.
+Provider-yield and consumer scan-limit incidents predate migration; keep them visible.
+
+The old shared ClickHouse servers, data, accounts, and rktad-backend remain owned
+by other workloads. Do not delete/recreate them. The partner firewall depends on
+the actual rktad-backend bridge. Original configurations are private in migration/before.
+
+TESTS
+  node --test test/*.mjs
+  python3 scripts/test_fortnum_identity.py
+The second check uses an isolated ClickHouse container, not production schema writes.
+
+FINAL DEPLOYMENT/RECOVERY
+Only after completing docs/HANDOFF.md, validating all dependencies and preserving
+checkpoint continuity, reconcile the final Compose topology and record readiness.
+Use docs/STANDALONE.md for backup-chain recovery; operational backups alone do not
+restore the database. Do not restore an older cursor/results snapshot over newer
+acknowledged work. Update this runbook and the handoff when cutover actually occurs.

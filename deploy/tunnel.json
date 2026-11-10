@@ -1,0 +1,12 @@
+{
+  "account_id": "282cfc7c84b93e2a70afa96c45352cf4",
+  "tunnel_id": "c5340a67-1378-4d4a-a4a1-24353c43af57",
+  "name": "leadpipe-identity-pixel",
+  "config": {
+    "ingress": [
+      {"hostname": "cdn.rktad.com", "service": "http://edge:8080"},
+      {"hostname": "fortnum.leadpipe.com", "service": "http://edge:8080"},
+      {"service": "http_status:404"}
+    ]
+  }
+}

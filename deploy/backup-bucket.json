@@ -1,0 +1,7 @@
+{
+  "bucket": "leadpipe-identity-pixel-production",
+  "bucket_id": "6ae44655aee7c062a6130a1a",
+  "prefix": "identity/",
+  "encryption": "SSE-B2/AES256",
+  "public": false
+}
