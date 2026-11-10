@@ -26,10 +26,10 @@ Read the handoff and dated cutover record before operating services.
 
 The tested target capture and worker share **`identity-pixel/app:1.1.0-feed6`**
 ([Dockerfile](Dockerfile)), based on Node 22.22.0 Alpine. Backup has its own
-**`identity-pixel/backup:1.1.0-cutover1`** image ([Dockerfile.backup](Dockerfile.backup)),
+**`identity-pixel/backup:1.1.0-cutover2`** image ([Dockerfile.backup](Dockerfile.backup)),
 based on Python 3.12 Alpine with b2sdk 2.10.2. Images are built locally; no image
-registry publication has been performed. The exact app image passed all 126 Node tests. Capture currently runs feed5;
-the feed6 resolver/capture rollout is in progress. Consult the cutover record.
+registry publication has been performed. The exact app image passed all 126 Node tests. Capture now runs feed6;
+the sole resolver is catching up acknowledged windows. Consult the cutover record.
 
 ClickHouse uses the official **`clickhouse/clickhouse-server:26.1.2.11-alpine`**
 image pinned by digest in Compose; it is not a custom database image.
