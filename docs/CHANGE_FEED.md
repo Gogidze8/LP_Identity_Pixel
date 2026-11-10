@@ -84,6 +84,7 @@ the new verified graph is required once before a historical miss can be cached.
 node --test test/*.mjs
 python3 -m unittest discover -s test -p test_identity_feed_bootstrap.py
 python3 scripts/test_identity_feed.py
+python3 scripts/test_migration_final.py
 python3 scripts/test_fortnum_identity.py
 ```
 
@@ -101,6 +102,12 @@ The Node tests inject lost acknowledgements after each publication phase,
 restart the publisher, verify exact replay, preserve corrections, reject corrupt
 state, and verify lookup-check/window accounting. Passing these is not evidence
 that production has been activated; record the actual release separately.
+
+The migration FINAL regression uses 800,000 wide synthetic rows in eight
+partitions and a 192 MiB query bound. Its fingerprint must equal the unrestricted
+reference and retain 100,000 logical replacements across partition boundaries.
+Migration verification uses smaller read blocks and one FINAL merge thread;
+it preserves global replacement semantics and the existing 4 GiB production cap.
 
 ## Diagnosing lag
 

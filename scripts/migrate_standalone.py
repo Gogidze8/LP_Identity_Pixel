@@ -61,7 +61,14 @@ def stream_copy(source_table, target_table, predicate, source='capture'):
         if result or status: raise RuntimeError('Native transfer failed; private migration/stream-errors.log')
 
 def fingerprint(table, predicate, source='capture'):
-    return rows(f'SELECT count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} WHERE {predicate} SETTINGS max_threads=2,max_memory_usage=4294967296,max_execution_time=0', source)[0]
+    return rows(f'SELECT count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} WHERE {predicate}' + fingerprint_settings(source), source)[0]
+
+def fingerprint_settings(source):
+    # Wide raw rows across many parts exceeded 4 GiB in FINAL's in-order read
+    # pool. Bound its blocks and merge concurrency; keep global FINAL semantics
+    # so replacement keys spanning partitions still deduplicate correctly.
+    settings = ' SETTINGS max_threads=2,max_memory_usage=4294967296,max_execution_time=0'
+    return settings + (',max_final_threads=1,max_block_size=4096' if source == 'target' else '')
 
 def migrate_history():
     WORK.mkdir(mode=0o700, exist_ok=True)
@@ -86,7 +93,7 @@ def migrate_history():
             day_filter=f"toDate({column}) IN ("+','.join("'"+d+"'" for d in days)+')'
             predicate=f"{day_filter} AND ({base})"
             def grouped(table,where,source):
-                values=rows(f'SELECT toString(toDate({column})) day,count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} FINAL WHERE {where} GROUP BY day ORDER BY day SETTINGS max_threads=2,max_memory_usage=4294967296,max_execution_time=0',source)
+                values=rows(f'SELECT toString(toDate({column})) day,count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} FINAL WHERE {where} GROUP BY day ORDER BY day' + fingerprint_settings(source),source)
                 result={v.pop('day'):{k:str(x) for k,x in v.items()} for v in values}
                 return {d:result.get(d,{'n':'0','sum':'0','xor':'0'}) for d in days}
             print(json.dumps({'copying_history':original,'month':month,'days':len(days)}),flush=True)
