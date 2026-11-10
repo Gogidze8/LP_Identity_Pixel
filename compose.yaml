@@ -154,12 +154,12 @@ services:
       retries: 3
       start_period: 180s
   capture:
-    image: identity-pixel/app:1.1.0-rc1
+    image: identity-pixel/app:1.1.0-feed4
     build:
       context: .
       args:
-        APP_VERSION: "1.1.0-rc1"
-        SOURCE_REVISION: "identity-standalone-20261110"
+        APP_VERSION: "1.1.0-feed4"
+        SOURCE_REVISION: "35d69b1cd89d958503f840134314d671a85982b5"
     container_name: identity-pixel-capture
     init: true
     restart: unless-stopped
@@ -183,7 +183,7 @@ services:
       db-init: {condition: service_completed_successfully}
     logging: *logging
   worker:
-    image: identity-pixel/app:1.1.0-rc1
+    image: identity-pixel/app:1.1.0-feed4
     container_name: identity-pixel-worker
     command: [node, scripts/worker.mjs]
     init: true
