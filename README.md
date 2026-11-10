@@ -23,7 +23,7 @@ Read the handoff and dated cutover record before operating services.
 
 ## Images and database
 
-The tested target capture and worker share **`identity-pixel/app:1.1.0-feed4`**
+The tested target capture and worker share **`identity-pixel/app:1.1.0-feed5`**
 ([Dockerfile](Dockerfile)), based on Node 22.22.0 Alpine. Backup has its own
 **`identity-pixel/backup:1.1.0-cutover1`** image ([Dockerfile.backup](Dockerfile.backup)),
 based on Python 3.12 Alpine with b2sdk 2.10.2. Images are built locally; no image
