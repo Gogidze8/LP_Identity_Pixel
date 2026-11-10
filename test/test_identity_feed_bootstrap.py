@@ -66,7 +66,7 @@ class FeedBootstrapTest(unittest.TestCase):
 
     def test_mismatch_and_incomplete_reference_inventory_never_acknowledge_frontier(self):
         with self.assertRaisesRegex(RuntimeError, 'fingerprint mismatch'):
-            self.invoke(fingerprints=[self.fingerprint, {**self.fingerprint, 'n': '9'}])
+            self.invoke(fingerprints=[self.fingerprint, {**self.fingerprint, 'n': '9'}, {**self.fingerprint, 'n': '9'}])
         self.assertFalse(self.acknowledged())
         (self.root / 'migration/graph/reference-4.json').unlink()
         with self.assertRaisesRegex(RuntimeError, 'inventory is incomplete'):
@@ -87,6 +87,25 @@ class FeedBootstrapTest(unittest.TestCase):
         self.assertFalse(any(sql.startswith('INSERT INTO pixel.identity_changes_v1') for sql in self.calls))
         self.assertFalse(self.acknowledged())
         self.assertTrue(json.loads((self.root / 'migration/identity-feed-bootstrap.json').read_text())['verified'])
+
+    def test_restart_after_complete_copy_before_frontier_does_not_recopy(self):
+        self.invoke()
+        self.assertFalse(any(sql.startswith('INSERT INTO pixel.identity_changes_v1') for sql in self.calls))
+        self.assertTrue(self.acknowledged())
+
+    def test_partial_copy_is_retried_then_fully_compared_before_acknowledgement(self):
+        self.invoke(fingerprints=[self.fingerprint, {**self.fingerprint, 'n':'9'}, self.fingerprint])
+        self.assertEqual(sum(sql.startswith('INSERT INTO pixel.identity_changes_v1') for sql in self.calls),1)
+        self.assertTrue(self.acknowledged())
+
+    def test_complete_field_fingerprint_retains_global_final_with_bounded_blocks(self):
+        with patch.object(bootstrap,'query',return_value=[self.fingerprint]) as query:
+            bootstrap.fingerprint('pixel.identity_changes_v1')
+        sql=query.call_args.args[0]
+        self.assertIn('toJSONString(payload)',sql)
+        self.assertIn('FROM pixel.identity_changes_v1 FINAL',sql)
+        self.assertIn('max_final_threads=1,max_block_size=4096',sql)
+        self.assertNotIn('do_not_merge_across_partitions_select_final',sql)
 
     def test_live_publication_history_and_pending_batches_are_never_overwritten(self):
         self.existing = [self.commit]

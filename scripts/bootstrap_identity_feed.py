@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ('source,source_result_id,source_pixel_id,pppid,status,canonical_sha256,'
           'profile_pid_all,observed_at,loader_observed_at,confidence,payload,emitted_at,result_version')
 SETTINGS = ' SETTINGS max_threads=2,max_memory_usage=4294967296,max_execution_time=600'
+FINGERPRINT_SETTINGS = SETTINGS + ',max_final_threads=1,max_block_size=4096'
 
 
 def query(sql):
@@ -40,7 +41,7 @@ def fingerprint(table):
     expr = FIELDS.replace('payload,', 'toJSONString(payload),')
     return query(f'SELECT count() AS n,sum(cityHash64(tuple({expr}))) AS sum,'
                  f'groupBitXor(cityHash64(tuple({expr}))) AS xor FROM {table} FINAL'
-                 f" WHERE source='rktad'" + SETTINGS + ' FORMAT JSONEachRow')[0]
+                 f" WHERE source='rktad'" + FINGERPRINT_SETTINGS + ' FORMAT JSONEachRow')[0]
 
 
 def main():
@@ -73,10 +74,11 @@ def main():
     expected = fingerprint('pixel.identity_results_v1')
     if int(expected['n']) == 0:
         raise RuntimeError('Refusing to certify an empty production identity dataset')
-    if not commits:
+    actual = fingerprint('pixel.identity_changes_v1')
+    if not commits and actual != expected:
         query(f'INSERT INTO pixel.identity_changes_v1 ({FIELDS}) SELECT {FIELDS}'
               " FROM pixel.identity_results_v1 FINAL WHERE source='rktad'" + SETTINGS + ',async_insert=0')
-    actual = fingerprint('pixel.identity_changes_v1')
+        actual = fingerprint('pixel.identity_changes_v1')
     if actual != expected:
         raise RuntimeError('Feed fingerprint mismatch; frontier remains unpublished')
     frontier = query("SELECT max(tuple(emitted_at,source_result_id)) AS cursor,max(result_version) AS version "

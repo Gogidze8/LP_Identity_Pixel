@@ -54,7 +54,10 @@ the new verified graph is required once before a historical miss can be cached.
    The first command prints the plan. The second copies current results, compares
    a complete logical fingerprint, and only then acknowledges a frontier. It
    records private verification in `migration/identity-feed-bootstrap.json`.
-   An interrupted baseline can be rerun. Existing live feed history is never
+   Fingerprinting uses 4,096-row blocks and one FINAL merge thread within the
+   unchanged 4 GiB limit. A completed copy whose frontier was not yet acknowledged
+   is fingerprinted and reused, avoiding a second multi-million-row insertion.
+   A partial copy is retried and fully compared. Existing live feed history is never
    reset; a resumable acknowledged baseline must still match completely.
 4. Preserve the original worker env/checkpoints privately. Set only these
    non-secret entries in its private configuration:

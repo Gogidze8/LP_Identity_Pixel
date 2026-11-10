@@ -7,6 +7,7 @@ import signal
 import subprocess
 import time
 import uuid
+import bootstrap_identity_feed as bootstrap
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = ('clickhouse/clickhouse-server:26.1.2.11-alpine@sha256:'
@@ -65,6 +66,11 @@ def main():
         ch(copy)
         ch(copy)  # A bootstrap retry must preserve every publication, once under FINAL.
         assert int(rows('SELECT count() n FROM pixel.identity_changes_v1 FINAL')[0]['n']) == 262144
+        # Exercise the actual bootstrap fingerprint, including JSON and retried
+        # publications, with a smaller memory bound than production.
+        bootstrap.query = lambda sql: [json.loads(line) for line in ch(sql.replace(
+            'max_memory_usage=4294967296','max_memory_usage=134217728')).splitlines() if line]
+        assert bootstrap.fingerprint('pixel.identity_changes_v1') == bootstrap.fingerprint('pixel.identity_results_v1')
         frontier = rows("SELECT max(tuple(emitted_at,source_result_id)) cursor,max(result_version) version "
                         "FROM pixel.identity_results_v1 FINAL")[0]
         ch('INSERT INTO pixel.identity_change_commits_v1 SETTINGS async_insert=0 FORMAT JSONEachRow\n' + json.dumps({
@@ -103,7 +109,8 @@ def main():
         print(json.dumps({'passed': True, 'fixture_rows': 262144,
                           'feed_page_rows': len(first), 'granule_selections': granules,
                           'checks': ['idempotent bootstrap', 'keyset seek', 'JSON fidelity',
-                                     'uncommitted visibility fence', 'additive DDL']}))
+                                     'uncommitted visibility fence', 'additive DDL',
+                                     'complete bootstrap fingerprint under 128 MiB']}))
     finally:
         if owned_container:
             subprocess.run(['docker', 'rm', '-f', owned_container], capture_output=True, timeout=30)
