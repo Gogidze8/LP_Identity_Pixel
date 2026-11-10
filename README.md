@@ -2,10 +2,11 @@
 
 Browser identity collection, durable replay, profile resolution, and monitoring.
 
-**Cutover is in progress.** Public capture continues through the temporary
-JSONL-only collector; the original capture and resolver are stopped. The dedicated
-dataset has been fully verified, including 9,081,192 identity results. The ordered
-feed's baseline copy is complete; bounded fingerprint verification is running.
+**Cutover is in progress.** Public capture continues through the
+owned capture against the dedicated ClickHouse. The original shared data is
+preserved. All 9,081,192 baseline results and the ordered feed were verified;
+the compatibility reader has switched and all buffered bytes were replayed.
+The resolver is being upgraded and caught up before the API feed flag is enabled.
 Do not run an unrestricted `docker compose up` or start a second resolver.
 Read the handoff and dated cutover record before operating services.
 
@@ -23,12 +24,12 @@ Read the handoff and dated cutover record before operating services.
 
 ## Images and database
 
-The tested target capture and worker share **`identity-pixel/app:1.1.0-feed5`**
+The tested target capture and worker share **`identity-pixel/app:1.1.0-feed6`**
 ([Dockerfile](Dockerfile)), based on Node 22.22.0 Alpine. Backup has its own
 **`identity-pixel/backup:1.1.0-cutover1`** image ([Dockerfile.backup](Dockerfile.backup)),
 based on Python 3.12 Alpine with b2sdk 2.10.2. Images are built locally; no image
-registry publication has been performed. Building these images did not activate
-the normal capture/worker; consult the cutover record for actual runtime state.
+registry publication has been performed. The exact app image passed all 126 Node tests. Capture currently runs feed5;
+the feed6 resolver/capture rollout is in progress. Consult the cutover record.
 
 ClickHouse uses the official **`clickhouse/clickhouse-server:26.1.2.11-alpine`**
 image pinned by digest in Compose; it is not a custom database image.
@@ -51,10 +52,11 @@ IP/company/form/partner functionality belongs to `/projects/LP_IP2Company`.
 
 The intended standalone services are ClickHouse, schema initialization, capture,
 worker, Caddy ingress, optional Cloudflare Tunnel, and B2 backup. The own tunnel
-and edge currently route both public identity hosts to the buffer collector.
+and edge currently route both public identity hosts to the owned capture.
 The private B2 bucket is `leadpipe-identity-pixel-production`; fresh operational
 and raw backups succeeded, including operational download/checksum verification.
-A full production database backup has not completed.
+The initial full native backup hit a 120-second execution limit; it has not
+completed. Its partial files and originals are preserved for investigation.
 
 ## Repository map
 
