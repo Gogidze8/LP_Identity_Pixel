@@ -92,8 +92,18 @@ def raw_logs(bucket):
 
 DATABASES='DATABASE pixel_identity, DATABASE pixel, DATABASE NETNEW, DATABASE MERGED, DATABASE Production_Tables, DATABASE crack, TABLE default.elixir_profile_serving_normalized_hash_build_20260502, TABLE default.elixir_profile_serving_current'
 
+def dataset_verified():
+    # Database verification precedes both the first full backup and final
+    # runtime sign-off. Waiting for standalone-ready here creates a circular
+    # dependency and encourages falsely declaring cutover complete.
+    try:
+        value=json.loads((ROOT/'state/dataset-ready.json').read_text())
+        return isinstance(value,dict) and value.get('verified') is True
+    except (OSError,ValueError):
+        return False
+
 def database(bucket):
-    if not (ROOT/'state/standalone-ready.json').exists():
+    if not dataset_verified():
         publish(database={'status':'waiting_for_verified_migration'});return
     active_file=WORK/'database-active.json'
     if active_file.exists():job=json.loads(active_file.read_text())

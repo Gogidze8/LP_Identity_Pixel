@@ -89,9 +89,9 @@ point to that tunnel after cutover; provider/browser identifiers remain unchange
 `secrets/b2.env` is restricted to the private identity bucket and `identity/`
 prefix. `b2-provision.env` contains the separately retained management credential;
 it is excluded from operational backups and is not loaded by backup jobs.
-The staged backup service currently mounts the project directory read-only;
-restrict that mount before deployment so this management file is not accessible.
-See the remaining work in HANDOFF.md.
+The backup service mounts explicit required project paths read-only. It does not
+mount the whole project or expose this management file. Consult HANDOFF.md for
+actual deployment state.
 Do not print secrets, render `docker compose config` with interpolated secrets,
 or pass passwords in command arguments. Use config files or HTTP auth headers.
 
@@ -175,7 +175,24 @@ and SHA-256 checked on every successful run. A downloaded native backup probe
 was restored into an isolated test database and compared by row count/checksum.
 This probe is not a full production-data restore rehearsal.
 
-Database backup starts only after verified migration. `state/backup/` records
+Database backup starts only when `state/dataset-ready.json` contains the boolean
+`verified: true`, after data migration verification. A missing, malformed or
+unverified marker blocks database backup. Final `standalone-ready.json` sign-off
+is separate; requiring it to start the first backup would create a circular
+dependency. Operational and raw backups can run while migration is unfinished.
+The backup image sets code ownership/read permissions explicitly for UID 1000,
+independent of the source checkout's file permissions. Readiness guard tests run
+inside that actual image, without network access or production mounts:
+
+```sh
+docker run --rm --network none --read-only --memory 512m \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  -v "$PWD/test:/app/test:ro" -e IDENTITY_BACKUP_MODULE=/app/backup.py \
+  --entrypoint python3 identity-pixel/backup:1.1.0-cutover1 \
+  -m unittest discover -s /app/test -p test_backup_readiness.py
+```
+
+`state/backup/` records
 native progress, per-file remote acknowledgements, and completed backups. An
 incomplete upload resumes after restart. Local snapshots are retained as native
 incremental bases. No automatic destructive retention is configured; monitor
