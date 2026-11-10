@@ -61,8 +61,22 @@ def stream_copy(source_table, target_table, predicate, source='capture'):
         status = producer.wait()
         if result or status: raise RuntimeError('Native transfer failed; private migration/stream-errors.log')
 
+def fingerprint_hash(table):
+    # 24.8 and 26.1 hash a Tuple containing Nullable(UInt16) differently,
+    # including when the field is non-null. Encode the only nullable raw field
+    # as a null flag plus a non-null value. All other fields remain in the tuple;
+    # NULL and port 0 remain distinct. Never certify cross-version raw copies
+    # using the legacy tuple(*) checksum.
+    if table.split()[0] in ('datasdk.raw_requests', 'pixel_identity.raw_requests', 'pixel_identity.raw_archive'):
+        return 'cityHash64(tuple(* EXCEPT(peer_port),isNull(peer_port),ifNull(peer_port,toUInt16(0))))'
+    return 'cityHash64(tuple(*))'
+
+def fingerprint_algorithm(table):
+    return 'raw-nullable-port-v2' if fingerprint_hash(table) != 'cityHash64(tuple(*))' else 'tuple-v1'
+
 def fingerprint(table, predicate, source='capture'):
-    return rows(f'SELECT count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} WHERE {predicate}' + fingerprint_settings(source, table), source)[0]
+    hashed = fingerprint_hash(table)
+    return rows(f'SELECT count() n,sum({hashed}) sum,groupBitXor({hashed}) xor FROM {table} WHERE {predicate}' + fingerprint_settings(source, table), source)[0]
 
 @lru_cache(maxsize=16)
 def partition_closed_final(table):
@@ -99,7 +113,8 @@ def history_day_fingerprint(table, column, day):
         raise RuntimeError('Daily verification requires a partition-closed timestamp key')
     if datetime.date.fromisoformat(day).isoformat() != day:raise ValueError('Invalid history day')
     start = f"toDateTime64('{day} 00:00:00',3,'UTC')"
-    value = rows(f'SELECT count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor '
+    hashed = fingerprint_hash(table)
+    value = rows(f'SELECT count() n,sum({hashed}) sum,groupBitXor({hashed}) xor '
         f'FROM {table} FINAL PREWHERE {column}>={start} AND {column}<{start}+INTERVAL 1 DAY'
         + fingerprint_settings('target',table), 'target')[0]
     return {key:str(item) for key,item in value.items()}
@@ -119,7 +134,9 @@ def migrate_history():
         groups={}
         for item in dates:
             day=item['day']
-            if target+'/'+day not in progress:groups.setdefault(day[:7],[]).append(day)
+            recorded=progress.get(target+'/'+day)
+            if recorded is None or recorded.get('fingerprint_algorithm','tuple-v1') != fingerprint_algorithm(target):
+                groups.setdefault(day[:7],[]).append(day)
         # Scan unpartitioned payloads once per month, not once for every day.
         # Fingerprints still acknowledge each day independently and retries remain
         # idempotent through the original replacement keys and FINAL validation.
@@ -127,7 +144,8 @@ def migrate_history():
             day_filter=f"toDate({column}) IN ("+','.join("'"+d+"'" for d in days)+')'
             predicate=f"{day_filter} AND ({base})"
             def grouped(table,where,source):
-                values=rows(f'SELECT toString(toDate({column})) day,count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor FROM {table} FINAL WHERE {where} GROUP BY day ORDER BY day' + fingerprint_settings(source, table),source)
+                hashed = fingerprint_hash(table)
+                values=rows(f'SELECT toString(toDate({column})) day,count() n,sum({hashed}) sum,groupBitXor({hashed}) xor FROM {table} FINAL WHERE {where} GROUP BY day ORDER BY day' + fingerprint_settings(source, table),source)
                 result={v.pop('day'):{k:str(x) for k,x in v.items()} for v in values}
                 return {d:result.get(d,{'n':'0','sum':'0','xor':'0'}) for d in days}
             print(json.dumps({'copying_history':original,'month':month,'days':len(days)}),flush=True)
@@ -144,7 +162,7 @@ def migrate_history():
                         actual=history_day_fingerprint(target,column,day)
                     if actual!=expected[day]:raise RuntimeError('History fingerprint mismatch: '+target+'/'+day)
                     key=target+'/'+day
-                    progress[key]={'source':original,'fingerprint':expected[day],'verified_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
+                    progress[key]={'source':original,'fingerprint':expected[day],'fingerprint_algorithm':fingerprint_algorithm(target),'verified_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
                     save(progress_file,progress)
                     print(json.dumps({'verified_history':key,'rows':expected[day]['n']}),flush=True)
                 continue
@@ -154,7 +172,7 @@ def migrate_history():
             if actual!=expected:raise RuntimeError('History fingerprint mismatch: '+target+'/'+month)
             for day in days:
                 key=target+'/'+day
-                progress[key]={'source':original,'fingerprint':expected[day],'verified_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
+                progress[key]={'source':original,'fingerprint':expected[day],'fingerprint_algorithm':fingerprint_algorithm(target),'verified_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
                 print(json.dumps({'verified_history':key,'rows':expected[day]['n']}),flush=True)
             save(progress_file,progress)
 

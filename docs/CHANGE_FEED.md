@@ -115,6 +115,13 @@ and rejects the partition shortcut after a schema change.
 Wide raw/event archives are verified one daily partition per read, with each
 successful day checkpointed immediately. This bounds the number of simultaneously
 opened parts; smaller row blocks alone do not bound a month-wide read pool.
+Raw fingerprints explicitly encode `peer_port` as its null flag and non-null
+value, retaining every other field. ClickHouse 24.8 and 26.1 produce different
+tuple hashes for the same nullable port, so the legacy `tuple(*)` hash cannot
+verify that cross-version copy. The regression runs both pinned server versions
+and verifies identical hashes while distinguishing NULL, zero and nonzero ports.
+Raw history checkpoints record the fingerprint algorithm; earlier raw days are
+reverified using the portable algorithm without deleting their existing evidence.
 
 ## Diagnosing lag
 

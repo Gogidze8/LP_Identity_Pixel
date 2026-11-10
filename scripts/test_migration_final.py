@@ -9,9 +9,12 @@ import migrate_standalone as migration
 
 IMAGE = ('clickhouse/clickhouse-server:26.1.2.11-alpine@sha256:'
          '64e514bb46b4e43341f4ac615202e4a5e66694bc180930f43d507a55d75d4848')
+OLD_IMAGE = ('clickhouse/clickhouse-server:24.8-alpine@sha256:'
+             'b002e56ed5c16e224c312527f6fcba7e77216fec5d7a88a7828f59efc614feb5')
 
 def main():
     container = None
+    old_container = None
     def stop(signum, _frame):
         raise SystemExit(128 + signum)
     for value in (signal.SIGTERM, signal.SIGHUP):
@@ -51,13 +54,13 @@ def main():
         actual = migration.fingerprint('fixture FINAL','1','target')
         assert actual == expected and int(actual['n']) == 100000, (actual,expected)
         query('CREATE DATABASE pixel_identity; CREATE TABLE pixel_identity.raw_archive '
-              '(timestamp DateTime64(3,\'UTC\'),request_id UInt64,value String,version UInt64) '
+              '(timestamp DateTime64(3,\'UTC\'),request_id UInt64,value String,version UInt64,peer_port Nullable(UInt16)) '
               'ENGINE=ReplacingMergeTree(version) PARTITION BY toYYYYMMDD(timestamp) ORDER BY (timestamp,request_id)')
         for day in range(4):
             for version in (1,2):
                 query("INSERT INTO pixel_identity.raw_archive SELECT toDateTime64('2026-09-01',3)+INTERVAL "
                     +str(day)+" DAY,number,concat('v"+str(version)+"-',repeat(hex(MD5(toString(number))),32)),"
-                    +str(version)+' FROM numbers(10000) SETTINGS max_threads=2,async_insert=0')
+                    +str(version)+',if(number%3=0,NULL,toNullable(toUInt16(number%65536))) FROM numbers(10000) SETTINGS max_threads=2,async_insert=0')
         expected_partitioned = migration.fingerprint('pixel_identity.raw_archive FINAL','1','host')
         actual_partitioned = migration.fingerprint('pixel_identity.raw_archive FINAL','1','target')
         assert actual_partitioned == expected_partitioned and int(actual_partitioned['n']) == 40000
@@ -68,6 +71,37 @@ def main():
         xor = 0
         for row in daily:xor ^= int(row['xor'])
         assert xor == int(expected_partitioned['xor'])
+        # Reproduce the actual 24.8 -> 26.1 migration with identical nullable
+        # values; both the null flag and the port value must affect the hash.
+        old_container = run(['docker','run','-d','--rm','--network','none','--cpus','1','--memory','2g',
+            '--label','leadpipe.identity.feed-test=true','--name','identity-hash-old-'+uuid.uuid4().hex[:8],
+            '-e','CLICKHOUSE_USER=fixture','-e','CLICKHOUSE_PASSWORD=fixture-only',
+            '-e','CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1',OLD_IMAGE]).strip()
+        def old_query(sql):
+            return run(['docker','exec','-i',old_container,'clickhouse-client','--user','fixture',
+                '--password','fixture-only','--multiquery'],input=sql)
+        for attempt in range(100):
+            try:
+                old_query('SELECT 1');break
+            except RuntimeError:
+                if attempt == 99:raise
+                time.sleep(.2)
+        fixture = ("CREATE DATABASE IF NOT EXISTS datasdk; CREATE TABLE datasdk.raw_requests "
+            "(request_id String,timestamp DateTime64(3,'UTC'),peer_port Nullable(UInt16),body String) ENGINE=Memory; "
+            "INSERT INTO datasdk.raw_requests VALUES ('a','2026-09-01',NULL,'same'),"
+            "('b','2026-09-01',0,'same'),('c','2026-09-01',7,'same')")
+        query(fixture);old_query(fixture)
+        hashed = migration.fingerprint_hash('datasdk.raw_requests')
+        comparison = f'SELECT request_id,toString({hashed}) h FROM datasdk.raw_requests ORDER BY request_id FORMAT JSONEachRow'
+        parse = lambda output: [json.loads(line) for line in output.splitlines() if line]
+        newer, older = parse(query(comparison)), parse(old_query(comparison))
+        assert newer == older, (newer,older)
+        # Same other fields: changing only NULL -> 0 -> 7 must change the hash.
+        ports = (f"SELECT toString({hashed}) h FROM (SELECT 'same' request_id,toDateTime64('2026-09-01',3,'UTC') timestamp,"
+            "arrayJoin([CAST(NULL AS Nullable(UInt16)),toNullable(toUInt16(0)),toNullable(toUInt16(7))]) peer_port,'same' body) FORMAT JSONEachRow")
+        new_hashes,old_hashes = parse(query(ports)),parse(old_query(ports))
+        assert new_hashes == old_hashes, (new_hashes,old_hashes)
+        assert len({line['h'] for line in new_hashes}) == 3
         # A changed schema must not inherit the optimization on its name alone.
         query('RENAME TABLE pixel_identity.raw_archive TO pixel_identity.original_archive; '
               'CREATE TABLE pixel_identity.raw_archive AS fixture')
@@ -77,10 +111,12 @@ def main():
         print(json.dumps({'passed':True,'physical_rows':800000,'logical_rows':100000,
             'partitions':8,'bounded_memory_mib':192,'full_fingerprint_equal':True,
             'cross_partition_replacement_preserved':True,'partition_local_replacements':40000,
-            'schema_drift_rejects_partition_shortcut':True,'daily_fingerprints_equal_full_reference':True}))
+            'schema_drift_rejects_partition_shortcut':True,'daily_fingerprints_equal_full_reference':True,
+            'nullable_hash_matches_24_8_and_26_1':True,'null_zero_nonzero_ports_distinct':True}))
     finally:
-        if container:
-            subprocess.run(['docker','rm','-f',container],capture_output=True,timeout=30)
+        for owned in (old_container,container):
+            if owned:
+                subprocess.run(['docker','rm','-f',owned],capture_output=True,timeout=30)
 
 if __name__ == '__main__':
     main()
