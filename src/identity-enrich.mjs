@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { atomicState, runCheckpointed, utcTime } from './identity-checkpoint.mjs';
+import { changedResults, createFeedPublisher, publicationTime, resolutionRevision } from './identity-change-feed.mjs';
 import {
   authoritativeProfilePid,
   buildPayload,
@@ -22,6 +23,12 @@ function positiveInteger(value, label) {
 }
 
 export function readConfig(env = process.env) {
+  if (env.IDENTITY_CHANGE_FEED_ENABLED && !['0', '1'].includes(env.IDENTITY_CHANGE_FEED_ENABLED)) {
+    throw new Error('IDENTITY_CHANGE_FEED_ENABLED must be 0 or 1');
+  }
+  if (env.IDENTITY_REFERENCE_REVISION && !/^[0-9a-f]{64}$/.test(env.IDENTITY_REFERENCE_REVISION)) {
+    throw new Error('IDENTITY_REFERENCE_REVISION must be a verified lowercase SHA-256 digest');
+  }
   return {
     sourceUrl: (env.IDENTITY_SOURCE_CH_URL || env.CH_HTTP_URL || 'http://127.0.0.1:8124').replace(/\/+$/, ''),
     sourceUser: env.IDENTITY_SOURCE_CH_USER || env.CH_USER || 'identity_source',
@@ -38,6 +45,9 @@ export function readConfig(env = process.env) {
     batchSize: positiveInteger(env.IDENTITY_BATCH_SIZE || String(DEFAULT_BATCH_SIZE), 'IDENTITY_BATCH_SIZE'),
     notFoundRetryHours: positiveInteger(env.IDENTITY_NOT_FOUND_RETRY_HOURS || '24', 'IDENTITY_NOT_FOUND_RETRY_HOURS'),
     healthFile: env.IDENTITY_HEALTH_FILE || '',
+    changeFeedEnabled: env.IDENTITY_CHANGE_FEED_ENABLED === '1',
+    changeFeedDirectory: env.IDENTITY_CHANGE_FEED_OUTBOX_DIR || '/app/state/change-feed-outbox',
+    referenceRevision: env.IDENTITY_REFERENCE_REVISION || '',
   };
 }
 
@@ -317,10 +327,26 @@ async function getExisting(candidates, config) {
   if (!candidates.length) return new Map();
   const rows = await hostRows(`
     SELECT source_result_id, status, observed_at, updated_at, result_version
+      ${config.changeFeedEnabled ? `, source, source_pixel_id, pppid, canonical_sha256,
+        profile_pid_all, loader_observed_at, confidence, error_code, error_message,
+        toJSONString(payload) AS payload_json` : ''}
     FROM ${config.resultTable} FINAL
     WHERE source = 'rktad'
       AND source_result_id IN (${candidates.map((candidate) => quoteString(candidate.sourceResultId)).join(',')})`, config);
-  return new Map(rows.map((row) => [row.source_result_id, row]));
+  const result = new Map(rows.map((row) => [row.source_result_id, row]));
+  if (config.changeFeedEnabled) {
+    const checks = await hostRows(`SELECT source_result_id, checked_at, reference_revision
+      FROM pixel.identity_resolution_checks_v1 FINAL
+      PREWHERE source='rktad' AND source_result_id IN (${candidates.map(candidate => quoteString(candidate.sourceResultId)).join(',')})`, config);
+    for (const check of checks) {
+      const existing = result.get(check.source_result_id);
+      if (existing) {
+        if (String(check.checked_at) > String(existing.updated_at)) existing.updated_at = check.checked_at;
+        existing.reference_revision = check.reference_revision;
+      }
+    }
+  }
+  return result;
 }
 
 async function bridgeMd5(candidates, config) {
@@ -480,21 +506,33 @@ function chTimestamp(date = new Date()) {
   return date.toISOString().replace('T', ' ').replace('Z', '000');
 }
 
-let versionCounter = 0;
+let versionClock = 0n;
+export function setResultVersionFloor(floor) {
+  const value = BigInt(floor);
+  if (value > versionClock) versionClock = value;
+}
 function nextVersion() {
-  versionCounter = (versionCounter + 1) % 1000;
-  return String(Date.now() * 1000 + versionCounter);
+  const wall = BigInt(Date.now()) * 1000n;
+  versionClock = wall > versionClock ? wall : versionClock + 1n;
+  return String(versionClock);
 }
 
-function shouldSkip(existing, options, config) {
+export function shouldSkip(existing, options, config) {
   if (!existing || options.refresh) return false;
   if (existing.status === 'success') return true;
+  // These are fixed, independently imported reference datasets. A lookup that
+  // missed against this exact verified revision cannot improve overnight.
+  // A new import revision (or explicit refresh) must immediately retry it.
+  if (config.changeFeedEnabled && config.referenceRevision && existing.status === 'not_found') {
+    return existing.reference_revision === config.referenceRevision;
+  }
   const updated = Date.parse(`${String(existing.updated_at).replace(' ', 'T')}Z`);
   return Number.isFinite(updated) && Date.now() - updated < config.notFoundRetryHours * 3600_000;
 }
 
 export function resultRow(candidate, canonicalSha256, primary, flat, company, fallback, tenant, eventMetadata, resolutionError) {
   const now = new Date();
+  const version = nextVersion();
   let effectivePrimary = primary;
   if (!effectivePrimary && !flat && fallback) {
     effectivePrimary = { email: fallback.email, _source_name: fallback.source };
@@ -553,8 +591,8 @@ export function resultRow(candidate, canonicalSha256, primary, flat, company, fa
     observed_at: candidate.observedAt,
     completed_at: chTimestamp(now),
     updated_at: chTimestamp(now),
-    emitted_at: chTimestamp(now),
-    result_version: nextVersion(),
+    emitted_at: publicationTime(version),
+    result_version: version,
     payload,
     raw_payload: null,
     source_snapshot: snapshot,
@@ -568,6 +606,30 @@ async function insertRows(rows, config) {
   // The host's default profile enables async inserts. Force this correctness-
   // critical result write to acknowledge only after the part is durable.
   await hostQuery(`INSERT INTO ${config.resultTable} SETTINGS async_insert = 0 FORMAT JSONEachRow`, config, input);
+}
+
+export async function persistResolvedRows(rows, existing, config, options, stats, query = hostQuery) {
+  if (config.changeFeedEnabled) {
+    const changed = changedResults(rows, existing);
+    stats.unchanged = (stats.unchanged || 0) + rows.length - changed.length;
+    if (!options.dryRun) {
+      if (!config.feedPublisher) throw new Error('Change-feed publisher is not initialized');
+      await config.feedPublisher.publish(changed);
+      const checked = rows.map(row => {
+        const version = nextVersion();
+        return { source: row.source, source_result_id: row.source_result_id,
+          checked_at: publicationTime(version), reference_revision: config.referenceRevision, version };
+      });
+      await query('INSERT INTO pixel.identity_resolution_checks_v1 SETTINGS async_insert=0 FORMAT JSONEachRow',
+        config, checked.map(row => JSON.stringify(row)).join('\n') + '\n');
+    }
+    // A suppressed unchanged row is acknowledged by its existing durable result.
+    stats.skipped += rows.length - changed.length;
+    stats.inserted += options.dryRun ? 0 : changed.length;
+  } else {
+    if (!options.dryRun) await insertRows(rows, config);
+    stats.inserted += options.dryRun ? 0 : rows.length;
+  }
 }
 
 async function processBatch(batch, registry, config, options, stats) {
@@ -614,8 +676,7 @@ async function processBatch(batch, registry, config, options, stats) {
   stats.success += rows.filter((row) => row.status === 'success').length;
   stats.notFound += rows.filter((row) => row.status === 'not_found').length;
   stats.errors += rows.filter((row) => row.status === 'error').length;
-  if (!options.dryRun) await insertRows(rows, config);
-  stats.inserted += options.dryRun ? 0 : rows.length;
+  await persistResolvedRows(rows, existing, config, options, stats);
   stats.processed += rows.length;
 }
 
@@ -668,9 +729,15 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     await publish({ status: 'running' }, true);
     await hostQuery(`SELECT 1 FROM ${config.resultTable} LIMIT 0`, config);
     await hostQuery(`SELECT 1 FROM ${config.tenantTable} LIMIT 0`, config);
+    if (config.changeFeedEnabled && !options.dryRun) {
+      config.feedPublisher = createFeedPublisher({ directory: config.changeFeedDirectory,
+        resultTable: config.resultTable, query: (query, input = '') => hostQuery(query, config, input) });
+      setResultVersionFloor(await config.feedPublisher.initialize());
+    }
     const registry = await loadRegistry(config);
     await validateRegistryMetadata(registry, config);
     if (!registry.some((source) => source.source_role === 'primary')) throw new Error('no enabled primary identity source');
+    config.referenceRevision = resolutionRevision(config.referenceRevision, registry);
     const runRange = async (range = {}) => {
       await publish({ ...range, stats: null }, true);
       const stats = await resolveWindow({ ...options, ...range }, config, registry, { progress: stats => publish({ stats }) });

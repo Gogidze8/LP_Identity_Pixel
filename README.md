@@ -15,6 +15,7 @@ Read the handoff before restarting or deploying anything.
 | [Deployment runbook](DEPLOYMENT.txt) | Current live state and safe inspection commands |
 | [Agent handoff](docs/HANDOFF.md) | Exact images, ClickHouse details, migration evidence, unfinished work |
 | [Standalone architecture and recovery](docs/STANDALONE.md) | Intended final topology, credentials, backups, and recovery |
+| [Change-feed operation and rollback](docs/CHANGE_FEED.md) | Indexed publication, unchanged-result suppression, verified bootstrap, tests, monitoring and recovery; activation remains opt-in |
 | [Compose definition](compose.yaml) | Service definitions, image digests, mounts, networks, and limits |
 
 ## Images and database

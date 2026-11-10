@@ -31,6 +31,8 @@ def prepare():
         'GRANT SELECT ON pixel_identity.* TO identity_source;',
         'ALTER USER identity_source SETTINGS readonly=2 CONST;',
         'GRANT SELECT ON pixel.identity_results_v1 TO identity_reader;',
+        'GRANT SELECT ON pixel.identity_changes_v1 TO identity_reader;',
+        'GRANT SELECT ON pixel.identity_change_commits_v1 TO identity_reader;',
         'ALTER USER identity_reader SETTINGS readonly=2 CONST, max_rows_to_read=10000000, max_bytes_to_read=4294967296;',
         'GRANT SELECT, BACKUP ON *.* TO identity_backup;',
     ]

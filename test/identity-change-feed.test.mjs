@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { changedResults, createFeedPublisher, publicationTime, resolutionRevision, resultDecision } from '../src/identity-change-feed.mjs';
+import { persistResolvedRows, readConfig, resultRow, setResultVersionFloor, shouldSkip } from '../src/identity-enrich.mjs';
+
+const BASE = 1794300000000000n;
+function row(offset = 1n, values = {}) {
+  const version = String(BASE + offset);
+  return { source: 'rktad', source_result_id: 'a'.repeat(64),
+    source_pixel_id: '10000000-0000-4000-8000-000000000001', pppid: 'fixture-page',
+    status: 'not_found', canonical_sha256: null, profile_pid_all: null,
+    observed_at: '2026-11-10 10:00:00.000', loader_observed_at: null, confidence: null,
+    payload: { resolved: false, event_data: { static_params: { intid: 'fixture-page' } } },
+    emitted_at: publicationTime(version), result_version: version, ...values };
+}
+
+test('unchanged negatives are suppressed without losing first negatives or later corrections', () => {
+  const old = row(), fresh = row(2n);
+  assert.equal(changedResults([fresh], new Map()).length, 1);
+  assert.deepEqual(changedResults([fresh], new Map([[old.source_result_id, old]])), []);
+  assert.equal(changedResults([row(3n, { status: 'success', canonical_sha256: 'b'.repeat(64) })],
+    new Map([[old.source_result_id, old]])).length, 1);
+  const success = row(4n, { status: 'success', canonical_sha256: 'b'.repeat(64) });
+  assert.equal(changedResults([fresh], new Map([[success.source_result_id, success]])).length, 1);
+});
+
+test('decisions normalize stored dates, decimal confidence and JSON key ordering', () => {
+  const first = row(1n, { confidence: 0.5, payload: { z: 1, a: { y: 2, b: null } } });
+  const stored = { ...first, confidence: '0.5000', observed_at: '2026-11-10 10:00:00.000000',
+    payload: undefined, payload_json: '{"a":{"b":null,"y":2},"z":1}', updated_at: 'later' };
+  assert.equal(resultDecision(first), resultDecision(stored));
+  for (const change of [{ pppid: 'other-page' }, { loader_observed_at: '2026-11-10 09:59:58.000' },
+    { canonical_sha256: 'b'.repeat(64) }, { profile_pid_all: 'c'.repeat(32) },
+    { payload: { z: 3 } }, { status: 'error', error_code: 'ambiguous_md5_bridge' }]) {
+    assert.notEqual(resultDecision(first), resultDecision({ ...first, ...change }));
+  }
+});
+
+test('negative graph lookups are reused only for the exact verified reference revision', () => {
+  const revision = 'a'.repeat(64);
+  const config = { changeFeedEnabled: true, referenceRevision: revision, notFoundRetryHours: 24 };
+  const negative = { status: 'not_found', reference_revision: revision, updated_at: '2020-01-01 00:00:00' };
+  assert.equal(shouldSkip(negative, {}, config), true);
+  assert.equal(shouldSkip(negative, {}, { ...config, referenceRevision: 'b'.repeat(64) }), false);
+  assert.equal(shouldSkip(negative, { refresh: true }, config), false);
+  assert.equal(shouldSkip({ ...negative, status: 'error' }, {}, config), false);
+  assert.equal(shouldSkip(negative, {}, { ...config, referenceRevision: '' }), false);
+  assert.equal(shouldSkip(null, {}, config), false);
+  assert.throws(() => readConfig({ IDENTITY_REFERENCE_REVISION: 'invalid' }), /verified/);
+  assert.notEqual(resolutionRevision(revision, [{ source: 'first' }]), resolutionRevision(revision, [{ source: 'second' }]));
+  assert.equal(resolutionRevision('', []), '');
+});
+
+test('unchanged publication suppression preserves durable-window accounting and separate lookup checks', async () => {
+  const old = row(), fresh = row(2n);
+  let published = [], checked = [];
+  const config = { changeFeedEnabled: true, referenceRevision: 'a'.repeat(64),
+    feedPublisher: { async publish(rows) { published.push(...rows); } } };
+  const stats = { skipped: 0, inserted: 0 };
+  const query = async (sql, _config, input) => {
+    assert.match(sql, /INSERT INTO pixel.identity_resolution_checks_v1/);
+    checked.push(...input.trim().split('\n').map(JSON.parse));
+  };
+  await persistResolvedRows([fresh], new Map([[old.source_result_id, old]]), config, {}, stats, query);
+  assert.equal(stats.skipped + stats.inserted, 1);
+  assert.equal(stats.unchanged, 1);
+  assert.equal(published.length, 0);
+  assert.equal(checked.length, 1);
+  assert.equal(checked[0].reference_revision, config.referenceRevision);
+  const newResult = row(3n, { source_result_id: 'b'.repeat(64) });
+  await persistResolvedRows([newResult], new Map(), config, {}, stats, query);
+  assert.equal(stats.skipped + stats.inserted, 2);
+  assert.deepEqual(published, [newResult]);
+});
+
+test('unacknowledged publication and dry-run cannot advance lookup checks or inserted counters', async () => {
+  let checks = 0;
+  const stats = { skipped: 0, inserted: 0 };
+  const config = { changeFeedEnabled: true, referenceRevision: '',
+    feedPublisher: { async publish() { throw new Error('fixture publication failed'); } } };
+  const query = async () => { checks++; };
+  await assert.rejects(persistResolvedRows([row()], new Map(), config, {}, stats, query), /publication failed/);
+  assert.equal(stats.inserted, 0);
+  assert.equal(checks, 0);
+  await persistResolvedRows([row()], new Map(), config, { dryRun: true }, stats, query);
+  assert.equal(checks, 0);
+  assert.equal(stats.inserted, 0);
+});
+
+async function fixture(t, fail = '') {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'identity-outbox-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const base = new Map(), feed = new Map(), calls = [];
+  let version = BASE, failed = false;
+  const query = async (sql, input = '') => {
+    if (sql.startsWith('SELECT version')) return JSON.stringify({ version: String(version) }) + '\n';
+    if (sql.startsWith('SELECT toString(max(version))')) return '{"version":"0"}\n';
+    const phase = sql.includes('INSERT INTO pixel.identity_changes') ? 'feed'
+      : sql.includes('INSERT INTO pixel.identity_change_commits') ? 'commit' : 'base';
+    calls.push(phase);
+    const files = (await readdir(directory)).filter(x => x.endsWith('.json'));
+    assert.equal(files.length, 1, 'durable outbox exists before the first database write');
+    const saved = JSON.parse(await readFile(path.join(directory, files[0]), 'utf8'));
+    assert.ok(saved.checksum);
+    const rows = input.trim().split('\n').map(line => JSON.parse(line));
+    if (phase === 'base') for (const r of rows) base.set(r.source_result_id, r);
+    if (phase === 'feed') for (const r of rows) feed.set(r.emitted_at + ':' + r.source_result_id, r);
+    if (phase === 'commit') version = BigInt(rows[0].version) > version ? BigInt(rows[0].version) : version;
+    // The server can commit a write even when its acknowledgement is lost.
+    if (fail === phase && !failed) { failed = true; throw new Error('fixture acknowledgement lost'); }
+    return '';
+  };
+  const options = { directory, resultTable: 'pixel.identity_results_v1', query };
+  return { directory, base, feed, calls, publisher: createFeedPublisher(options), options,
+    committed: () => version };
+}
+
+for (const phase of ['base', 'feed', 'commit']) {
+  test(`restart after an ambiguous ${phase} acknowledgement replays exact rows before advancing`, async t => {
+    const f = await fixture(t, phase), r = row();
+    await f.publisher.initialize();
+    await assert.rejects(f.publisher.publish([r]), /acknowledgement lost/);
+    assert.equal((await readdir(f.directory)).filter(x => x.endsWith('.json')).length, 1);
+    if (phase !== 'commit') assert.equal(f.committed(), BASE);
+    await assert.rejects(f.publisher.publish([row(2n)]), /not ready/);
+    const recovered = createFeedPublisher(f.options);
+    assert.equal(await recovered.initialize(), BASE + 1n);
+    assert.equal(f.base.size, 1);
+    assert.equal(f.feed.size, 1);
+    assert.deepEqual(f.base.get(r.source_result_id), r);
+    assert.deepEqual(await readdir(f.directory), []);
+    await recovered.publish([row(2n)]);
+    assert.equal(f.committed(), BASE + 2n);
+    assert.equal(f.feed.size, 2);
+  });
+}
+
+test('frontier advances only after base and feed acknowledgement; empty batches do nothing', async t => {
+  const f = await fixture(t);
+  await f.publisher.initialize();
+  await f.publisher.publish([]);
+  assert.deepEqual(f.calls, []);
+  await f.publisher.publish([row()]);
+  assert.deepEqual(f.calls, ['base', 'feed', 'commit']);
+  await assert.rejects(f.publisher.publish([row()]), /regressed/);
+});
+
+test('restart also advances beyond persisted lookup-check versions after a clock rollback or restore', async t => {
+  const f = await fixture(t);
+  const latestCheck = BASE + 1000n;
+  const publisher = createFeedPublisher({ ...f.options, query: (sql, input) => sql.startsWith('SELECT toString(max(version))')
+    ? Promise.resolve(JSON.stringify({ version: String(latestCheck) }) + '\n') : f.options.query(sql, input) });
+  assert.equal(await publisher.initialize(), latestCheck);
+  await assert.rejects(publisher.publish([row()]), /regressed/);
+  await publisher.publish([row(1001n)]);
+  assert.equal(f.committed(), BASE + 1001n);
+});
+
+test('missing bootstrap and corrupt pending state fail closed without deleting evidence', async t => {
+  const f = await fixture(t);
+  await assert.rejects(createFeedPublisher({ ...f.options, query: async () => '' }).initialize(), /bootstrap/);
+  const file = path.join(f.directory, '11111111-1111-4111-8111-111111111111.json');
+  await writeFile(file, JSON.stringify({ version: 1, rows: [row()], checksum: 'wrong' }));
+  await assert.rejects(f.publisher.initialize(), /Invalid durable/);
+  assert.equal((await readdir(f.directory)).length, 1);
+  assert.deepEqual(f.calls, []);
+});
+
+test('result publication positions remain strictly increasing across clock rollback and restart floor', () => {
+  const floor = BigInt(Date.now()) * 1000n + 86400_000_000n;
+  setResultVersionFloor(floor);
+  const candidate = { source: 'rktad', sourceResultId: 'a'.repeat(64),
+    sourcePixelId: '10000000-0000-4000-8000-000000000001', pppid: 'fixture-page',
+    inputHashType: 'sha256', inputHash: 'b'.repeat(64), observedAt: '2026-11-10 10:00:00.000', customParams: {} };
+  const first = resultRow(candidate), second = resultRow(candidate);
+  assert.ok(BigInt(first.result_version) > floor);
+  assert.ok(BigInt(second.result_version) > BigInt(first.result_version));
+  assert.equal(first.emitted_at, publicationTime(first.result_version));
+  assert.ok(second.emitted_at > first.emitted_at);
+});

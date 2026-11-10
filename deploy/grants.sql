@@ -8,6 +8,9 @@ GRANT SELECT ON crack.cracked_final TO pixel_identity_resolver;
 GRANT SELECT ON Production_Tables.elixir_flat TO pixel_identity_resolver;
 GRANT SELECT ON default.elixir_profile_serving_current TO pixel_identity_resolver;
 GRANT INSERT ON pixel.identity_results_v1 TO pixel_identity_resolver;
+GRANT SELECT, INSERT ON pixel.identity_changes_v1 TO pixel_identity_resolver;
+GRANT SELECT, INSERT ON pixel.identity_change_commits_v1 TO pixel_identity_resolver;
+GRANT SELECT, INSERT ON pixel.identity_resolution_checks_v1 TO pixel_identity_resolver;
 
 GRANT SELECT ON default.elixir_profile_serving_normalized_hash_build_20260502 TO pixel_identity_resolver;
 GRANT SELECT ON pixel.identity_consumer_health_v1 TO pixel_identity_resolver;
