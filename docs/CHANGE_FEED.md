@@ -112,6 +112,9 @@ Raw/event tables can verify partitions independently only after their actual
 sorting and partition keys match the known layout containing the partition date.
 Identity results retain cross-partition FINAL. The fixture checks both layouts
 and rejects the partition shortcut after a schema change.
+Wide raw/event archives are verified one daily partition per read, with each
+successful day checkpointed immediately. This bounds the number of simultaneously
+opened parts; smaller row blocks alone do not bound a month-wide read pool.
 
 ## Diagnosing lag
 

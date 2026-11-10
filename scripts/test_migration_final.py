@@ -62,6 +62,12 @@ def main():
         actual_partitioned = migration.fingerprint('pixel_identity.raw_archive FINAL','1','target')
         assert actual_partitioned == expected_partitioned and int(actual_partitioned['n']) == 40000
         assert migration.partition_closed_final('pixel_identity.raw_archive FINAL')
+        daily = [migration.history_day_fingerprint('pixel_identity.raw_archive','timestamp',f'2026-09-0{day}') for day in range(1,5)]
+        assert sum(int(row['n']) for row in daily) == 40000
+        assert sum(int(row['sum']) for row in daily) % (2**64) == int(expected_partitioned['sum'])
+        xor = 0
+        for row in daily:xor ^= int(row['xor'])
+        assert xor == int(expected_partitioned['xor'])
         # A changed schema must not inherit the optimization on its name alone.
         query('RENAME TABLE pixel_identity.raw_archive TO pixel_identity.original_archive; '
               'CREATE TABLE pixel_identity.raw_archive AS fixture')
@@ -71,7 +77,7 @@ def main():
         print(json.dumps({'passed':True,'physical_rows':800000,'logical_rows':100000,
             'partitions':8,'bounded_memory_mib':192,'full_fingerprint_equal':True,
             'cross_partition_replacement_preserved':True,'partition_local_replacements':40000,
-            'schema_drift_rejects_partition_shortcut':True}))
+            'schema_drift_rejects_partition_shortcut':True,'daily_fingerprints_equal_full_reference':True}))
     finally:
         if container:
             subprocess.run(['docker','rm','-f',container],capture_output=True,timeout=30)

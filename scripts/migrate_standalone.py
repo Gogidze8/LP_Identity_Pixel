@@ -94,6 +94,16 @@ def fingerprint_settings(source, table=''):
         if partition_closed_final(table):settings += ',do_not_merge_across_partitions_select_final=1'
     return settings
 
+def history_day_fingerprint(table, column, day):
+    if not partition_closed_final(table) or column not in ('timestamp','received_at'):
+        raise RuntimeError('Daily verification requires a partition-closed timestamp key')
+    if datetime.date.fromisoformat(day).isoformat() != day:raise ValueError('Invalid history day')
+    start = f"toDateTime64('{day} 00:00:00',3,'UTC')"
+    value = rows(f'SELECT count() n,sum(cityHash64(tuple(*))) sum,groupBitXor(cityHash64(tuple(*))) xor '
+        f'FROM {table} FINAL PREWHERE {column}>={start} AND {column}<{start}+INTERVAL 1 DAY'
+        + fingerprint_settings('target',table), 'target')[0]
+    return {key:str(item) for key,item in value.items()}
+
 def migrate_history():
     WORK.mkdir(mode=0o700, exist_ok=True)
     progress_file=WORK/'history-progress.json'
@@ -122,6 +132,22 @@ def migrate_history():
                 return {d:result.get(d,{'n':'0','sum':'0','xor':'0'}) for d in days}
             print(json.dumps({'copying_history':original,'month':month,'days':len(days)}),flush=True)
             expected=grouped(original,predicate,'capture')
+            if partition_closed_final(target):
+                # Restrict the actual read pool to one daily partition. Merely
+                # using partition-local FINAL still opens too many wide parts
+                # for a month-sized scan. Acknowledge each verified day so a
+                # later interruption never repeats the entire successful month.
+                for day in days:
+                    actual=history_day_fingerprint(target,column,day)
+                    if actual!=expected[day]:
+                        stream_copy(original,target,f"toDate({column})='{day}' AND ({base})")
+                        actual=history_day_fingerprint(target,column,day)
+                    if actual!=expected[day]:raise RuntimeError('History fingerprint mismatch: '+target+'/'+day)
+                    key=target+'/'+day
+                    progress[key]={'source':original,'fingerprint':expected[day],'verified_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
+                    save(progress_file,progress)
+                    print(json.dumps({'verified_history':key,'rows':expected[day]['n']}),flush=True)
+                continue
             current=grouped(target,day_filter,'target')
             if current!=expected:stream_copy(original,target,predicate)
             actual=grouped(target,day_filter,'target')
