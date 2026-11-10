@@ -22,7 +22,11 @@ def prepare():
                            ('identity_reader', extra['reader']), ('identity_backup', extra['backup'])]:
         digest = hashlib.sha256(password.encode()).hexdigest()
         statements.append(f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH sha256_hash BY '{digest}' HOST IP '172.30.88.0/24', '127.0.0.1';")
-        statements.append(f"ALTER USER {name} SETTINGS max_memory_usage=4294967296, max_threads=2, max_execution_time=120, async_insert=0 CONST;")
+        # Async backups inherit the account profile in the pinned ClickHouse version.
+        # Keep normal queries bounded while allowing the dedicated backup account
+        # enough time to copy the complete 1.3 TiB dataset.
+        execution_seconds = 21600 if name == 'identity_backup' else 120
+        statements.append(f"ALTER USER {name} SETTINGS max_memory_usage=4294967296, max_threads=2, max_execution_time={execution_seconds}, async_insert=0 CONST;")
     for table in ['raw_requests','organized','payloads','ingest_status','rktad_sync_hit_events']:
         statements.append(f'GRANT INSERT ON pixel_identity.{table} TO identity_ingest,identity_replay;')
     statements += [

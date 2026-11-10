@@ -54,6 +54,9 @@ def operational(bucket):
         for name in ['AGENTS.md','DEPLOYMENT.txt','README.md','Dockerfile','Dockerfile.backup','Dockerfile.backup.dockerignore','compose.yaml','package.json','.dockerignore','.gitignore']:
             p=ROOT/name
             if p.is_file():tar.add(p,arcname=name)
+        # Replay offsets must come from before the selected database snapshot.
+        # Raw log archives alone do not contain this checkpoint.
+        tar.add(ROOT/'logs/ingest-checkpoint.json',arcname='logs/ingest-checkpoint.json',recursive=False)
         for name in ['capture.env','worker.env','credentials.json','standalone-admin.json','standalone-accounts.json','clickhouse-users.xml','admin-client.xml','bootstrap.sql','tunnel.token','b2.env','backup.env']:
             p=ROOT/'secrets'/name
             if p.is_file():tar.add(p,arcname='secrets/'+name)
@@ -63,7 +66,7 @@ def operational(bucket):
     with restored.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest()!=result['sha256']:raise RuntimeError('Operational download checksum mismatch')
     with tarfile.open(restored) as tar:
-        for required in ['compose.yaml','secrets/credentials.json','state/progress.json']:
+        for required in ['compose.yaml','secrets/credentials.json','state/progress.json','logs/ingest-checkpoint.json']:
             if required not in tar.getnames():raise RuntimeError('Operational restore member missing')
     result.update(completed_at=utc(),download_verified=True)
     atomic(WORK/'operational-success.json',result);publish(operational=result)
@@ -114,6 +117,7 @@ def database(bucket):
         # Restore must use progress from BEFORE the database snapshot, never a
         # later operational archive's cursor without reconciliation.
         job['progress']=json.loads((ROOT/'state/progress.json').read_text())
+        job['ingest_checkpoint']=json.loads((ROOT/'logs/ingest-checkpoint.json').read_text())
         atomic(active_file,job)
     name=job['name'];destination="File('/var/lib/clickhouse/backups/"+name+"')"
     if not (NATIVE/name/'.backup').exists():
@@ -127,7 +131,17 @@ def database(bucket):
             if not records:raise RuntimeError('Native backup status lost; inspect private active state before retry')
             status=json.loads(records[0]);publish(database={'name':name,'phase':'native_snapshot',**status})
             if status['status']=='BACKUP_CREATED':break
-            if status['status']!='CREATING_BACKUP':raise RuntimeError('Native backup failed')
+            if status['status'] in ['BACKUP_FAILED','BACKUP_CANCELLED']:
+                # A failed native snapshot cannot be resumed by polling its ID.
+                # Preserve its exact job/partial files; the next attempt must use
+                # a new identity and new pre-snapshot checkpoints.
+                atomic(WORK/('database-failure-'+job['name']+'.json'),{'job':job,'status':status,'at':utc()})
+                active_file.rename(WORK/('database-abandoned-'+job['name']+'-'+job['id']+'.json'))
+                directory=os.open(WORK,os.O_DIRECTORY)
+                try:os.fsync(directory)
+                finally:os.close(directory)
+                raise RuntimeError('Native backup failed; preserved failed job for a fresh retry')
+            if status['status']!='CREATING_BACKUP':raise RuntimeError('Native backup status unexpected; preserved active job')
             if STOP.wait(10):return
     files=sorted(p for p in (NATIVE/name).rglob('*') if p.is_file() and p.name!='.backup')
     files.append(NATIVE/name/'.backup')

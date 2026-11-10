@@ -230,3 +230,25 @@ Reference procedures: [ClickHouse partition snapshot/attach](https://clickhouse.
 [native backup/restore](https://clickhouse.com/docs/operations/backup),
 [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/configuration/), and
 [Backblaze bucket creation](https://www.backblaze.com/apidocs/b2-create-bucket).
+
+## Native backup timeout and retry recovery
+
+The dedicated backup account has a six-hour native snapshot execution budget.
+Other application accounts retain their 120-second bound. The pinned ClickHouse
+version inherits the account profile for background ASYNC work; changing only a
+backup statement setting is not a reliable fix for the observed timeout.
+Provisioning preserves this separate backup profile.
+
+A terminal native failure is archived as `database-abandoned-*.json` and
+`database-failure-*.json`; partial native files remain untouched. The daemon then
+creates a fresh ID and captures fresh older resolver and ingest checkpoints on
+its next retry. A missing/unknown native status preserves the active job and
+fails closed rather than starting a duplicate. Never manually remove active
+state while a snapshot is running.
+
+Operational archives include `logs/ingest-checkpoint.json`; database manifests
+also embed the ingest checkpoint taken before the native snapshot. Restore both
+older checkpoints from the selected chain, replay raw JSONL and pending ranges,
+then resume the resolver. A later operational archive alone is not a safe source
+of replay offsets for an older database. Keep original data until the complete
+remote database manifest and restore validation are confirmed.
