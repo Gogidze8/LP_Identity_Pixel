@@ -29,6 +29,10 @@ export function readConfig(env = process.env) {
   if (env.IDENTITY_REFERENCE_REVISION && !/^[0-9a-f]{64}$/.test(env.IDENTITY_REFERENCE_REVISION)) {
     throw new Error('IDENTITY_REFERENCE_REVISION must be a verified lowercase SHA-256 digest');
   }
+  const batchSize = positiveInteger(env.IDENTITY_BATCH_SIZE || String(DEFAULT_BATCH_SIZE), 'IDENTITY_BATCH_SIZE');
+  if (env.IDENTITY_CHANGE_FEED_ENABLED === '1' && batchSize > 10000) {
+    throw new Error('IDENTITY_BATCH_SIZE must be at most 10000 when change-feed publication is enabled');
+  }
   return {
     sourceUrl: (env.IDENTITY_SOURCE_CH_URL || env.CH_HTTP_URL || 'http://127.0.0.1:8124').replace(/\/+$/, ''),
     sourceUser: env.IDENTITY_SOURCE_CH_USER || env.CH_USER || 'identity_source',
@@ -42,7 +46,7 @@ export function readConfig(env = process.env) {
     resultTable: validateQualifiedName(env.IDENTITY_RESULT_TABLE || 'pixel.identity_results_v1'),
     registryTable: validateQualifiedName(env.IDENTITY_REGISTRY_TABLE || 'pixel.identity_hem_email_sources_v1'),
     tenantTable: validateQualifiedName(env.IDENTITY_TENANT_TABLE || 'pixel.identity_pixel_tenants_v1'),
-    batchSize: positiveInteger(env.IDENTITY_BATCH_SIZE || String(DEFAULT_BATCH_SIZE), 'IDENTITY_BATCH_SIZE'),
+    batchSize,
     notFoundRetryHours: positiveInteger(env.IDENTITY_NOT_FOUND_RETRY_HOURS || '24', 'IDENTITY_NOT_FOUND_RETRY_HOURS'),
     healthFile: env.IDENTITY_HEALTH_FILE || '',
     changeFeedEnabled: env.IDENTITY_CHANGE_FEED_ENABLED === '1',

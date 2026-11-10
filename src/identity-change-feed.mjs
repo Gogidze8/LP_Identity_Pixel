@@ -150,6 +150,7 @@ export function createFeedPublisher({ directory, resultTable, query }) {
     },
     async publish(rows) {
       if (!initialized || busy) throw new Error('Identity publisher is not ready or already active');
+      if (!Array.isArray(rows) || rows.length > 10000) throw new Error('Invalid identity publication batch size');
       if (!rows.length) return;
       const last = frontier(rows);
       if (rows.some(row => BigInt(row.result_version) <= committedVersion)) {

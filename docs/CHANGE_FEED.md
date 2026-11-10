@@ -19,6 +19,8 @@ the latest-state write, then the feed write, then the publication frontier, then
 removes the outbox file. Restarts replay exact pending rows before handling new
 input. Version/publication clocks advance beyond the last acknowledged frontier,
 including after a wall-clock rollback. There must still be exactly one resolver.
+Publication batches are limited to 10,000 rows; oversized configuration or direct
+calls fail before creating an outbox file, so invalid input cannot wedge recovery.
 
 An unchanged result does not acquire a new publication. Separate
 `identity_resolution_checks_v1` rows retain its last lookup time. With a verified

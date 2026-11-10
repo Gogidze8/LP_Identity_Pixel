@@ -148,6 +148,22 @@ test('frontier advances only after base and feed acknowledgement; empty batches 
   await assert.rejects(f.publisher.publish([row()]), /regressed/);
 });
 
+test('oversized configuration is rejected before a worker can create an unreplayable outbox', () => {
+  assert.throws(() => readConfig({ IDENTITY_CHANGE_FEED_ENABLED: '1', IDENTITY_BATCH_SIZE: '10001' }), /at most 10000/);
+  assert.equal(readConfig({ IDENTITY_CHANGE_FEED_ENABLED: '1', IDENTITY_BATCH_SIZE: '10000' }).batchSize, 10000);
+  assert.equal(readConfig({ IDENTITY_BATCH_SIZE: '10001' }).batchSize, 10001);
+});
+
+test('oversized direct publication leaves no durable batch and the publisher remains usable', async t => {
+  const f = await fixture(t);
+  await f.publisher.initialize();
+  await assert.rejects(f.publisher.publish(Array(10001).fill(row())), /batch size/);
+  assert.deepEqual(await readdir(f.directory), []);
+  assert.deepEqual(f.calls, []);
+  await f.publisher.publish([row()]);
+  assert.equal(f.committed(), BASE + 1n);
+});
+
 test('restart also advances beyond persisted lookup-check versions after a clock rollback or restore', async t => {
   const f = await fixture(t);
   const latestCheck = BASE + 1000n;
