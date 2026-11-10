@@ -234,6 +234,8 @@ Reference procedures: [ClickHouse partition snapshot/attach](https://clickhouse.
 ## Native backup timeout and retry recovery
 
 The dedicated backup account has a six-hour native snapshot execution budget.
+Native backup reads are capped at 128 MiB/s using the dedicated account
+profile so initial full copies cannot freely compete with live profile reads.
 Other application accounts retain their 120-second bound. The pinned ClickHouse
 version inherits the account profile for background ASYNC work; changing only a
 backup statement setting is not a reliable fix for the observed timeout.

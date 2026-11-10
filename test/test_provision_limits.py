@@ -15,4 +15,6 @@ class ProfileLimitsTests(unittest.TestCase):
    self.assertEqual(len(limits),6)
    self.assertEqual(len([line for line in limits if 'max_execution_time=21600' in line and 'identity_backup ' in line]),1)
    self.assertEqual(len([line for line in limits if 'max_execution_time=120,' in line]),5)
+   bandwidth=[line for line in sql.splitlines() if 'max_backup_bandwidth=' in line]
+   self.assertEqual(bandwidth,['ALTER USER identity_backup SETTINGS max_backup_bandwidth=134217728;'])
 if __name__=='__main__':unittest.main()
