@@ -98,8 +98,13 @@ services:
     pids_limit: 128
   backup:
     logging: *logging
-    image: identity-pixel/backup:1.1.0-rc1
-    build: {context: ., dockerfile: Dockerfile.backup}
+    image: identity-pixel/backup:1.1.0-cutover1
+    build:
+      context: .
+      dockerfile: Dockerfile.backup
+      args:
+        APP_VERSION: "1.1.0-cutover1"
+        SOURCE_REVISION: "e1c753fdfda897756697c5ae371978175f30a0a7"
     container_name: identity-pixel-backup
     user: "1000:1000"
     init: true
