@@ -2,11 +2,12 @@
 
 Browser identity collection, durable replay, profile resolution, and monitoring.
 
-**Cutover is in progress.** Public capture continues through the
+**Runtime cutover is live.** Public capture continues through the
 owned capture against the dedicated ClickHouse. The original shared data is
 preserved. All 9,081,192 baseline results and the ordered feed were verified;
 the compatibility reader has switched and all buffered bytes were replayed.
-The resolver has caught up; the guarded API feed flag release is running.
+The resolver has caught up and the API feed is active. Matching is draining a
+bounded catch-up inbox; full remote backup and final sign-off remain pending.
 Do not run an unrestricted `docker compose up` or start a second resolver.
 Read the handoff and dated cutover record before operating services.
 
@@ -56,9 +57,10 @@ and edge currently route both public identity hosts to the owned capture.
 The private B2 bucket is `leadpipe-identity-pixel-production`; fresh operational
 and raw backups succeeded, including operational download/checksum verification.
 The first native backup hit its old timeout; the next competed with live reads.
-A named supervised retry waits for its cancellation, then starts a capped
-snapshot with the publisher briefly paused. Full remote completion is pending;
-partial files and originals are preserved. See the cutover record for recovery.
+The supervised retry finished successfully, and a capped native snapshot is
+running. Backup cutover3 verifies quiet publication intervals before accepting
+automatic retry snapshots. Full remote completion is pending; partial files and
+originals are preserved. See the cutover record for recovery.
 
 ## Repository map
 
