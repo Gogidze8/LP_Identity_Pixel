@@ -6,7 +6,7 @@ Browser identity collection, durable replay, profile resolution, and monitoring.
 owned capture against the dedicated ClickHouse. The original shared data is
 preserved. All 9,081,192 baseline results and the ordered feed were verified;
 the compatibility reader has switched and all buffered bytes were replayed.
-The resolver is being upgraded and caught up before the API feed flag is enabled.
+The resolver has caught up; the guarded API feed flag release is running.
 Do not run an unrestricted `docker compose up` or start a second resolver.
 Read the handoff and dated cutover record before operating services.
 
@@ -29,7 +29,7 @@ The tested target capture and worker share **`identity-pixel/app:1.1.0-feed6`**
 **`identity-pixel/backup:1.1.0-cutover2`** image ([Dockerfile.backup](Dockerfile.backup)),
 based on Python 3.12 Alpine with b2sdk 2.10.2. Images are built locally; no image
 registry publication has been performed. The exact app image passed all 126 Node tests. Capture now runs feed6;
-the sole resolver is catching up acknowledged windows. Consult the cutover record.
+the sole resolver has caught up and is healthy. Consult the cutover record.
 
 ClickHouse uses the official **`clickhouse/clickhouse-server:26.1.2.11-alpine`**
 image pinned by digest in Compose; it is not a custom database image.
@@ -55,8 +55,10 @@ worker, Caddy ingress, optional Cloudflare Tunnel, and B2 backup. The own tunnel
 and edge currently route both public identity hosts to the owned capture.
 The private B2 bucket is `leadpipe-identity-pixel-production`; fresh operational
 and raw backups succeeded, including operational download/checksum verification.
-The initial full native backup hit a 120-second execution limit; it has not
-completed. Its partial files and originals are preserved for investigation.
+The first native backup hit its old timeout; the next competed with live reads.
+A named supervised retry waits for its cancellation, then starts a capped
+snapshot with the publisher briefly paused. Full remote completion is pending;
+partial files and originals are preserved. See the cutover record for recovery.
 
 ## Repository map
 
