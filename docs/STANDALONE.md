@@ -233,7 +233,7 @@ Reference procedures: [ClickHouse partition snapshot/attach](https://clickhouse.
 
 ## Native backup timeout and retry recovery
 
-The dedicated backup account has a six-hour native snapshot execution budget.
+The dedicated backup account has a 24-hour native snapshot execution budget.
 Native backup reads are capped at 128 MiB/s using the dedicated account
 profile so initial full copies cannot freely compete with live profile reads.
 Other application accounts retain their 120-second bound. The pinned ClickHouse
@@ -254,3 +254,21 @@ older checkpoints from the selected chain, replay raw JSONL and pending ranges,
 then resume the resolver. A later operational archive alone is not a safe source
 of replay offsets for an older database. Keep original data until the complete
 remote database manifest and restore validation are confirmed.
+
+## Verified publication snapshots
+
+New native jobs record the maximum results, feed and commit versions before
+entry collection and compare them after copying begins. The durable publisher
+outbox must also be empty at both checks. A changed version or in-flight
+publication rejects that snapshot and prevents all file/manifest uploads; its
+exact query is cancelled, partial files are preserved and a later retry uses
+a fresh job and older replay checkpoints. Unknown/missing native status still
+fails closed. Verified uploads resume without rechecking against newer live
+publications, because the frozen snapshot is already established.
+
+The initial job started at 00:14 UTC was established while the worker was
+explicitly paused. Its private verified quiescence proof is attached to the
+active job before upgrading backup code, so its file-copy work is retained.
+That already-running job retains its original six-hour limit; future attempts
+use the separate 24-hour backup account bound and 128 MiB/s cap. Full remote
+completion must still be checked independently of container health.

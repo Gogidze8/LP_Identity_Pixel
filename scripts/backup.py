@@ -26,8 +26,8 @@ def publish(**values):
     with LOCK:
         STATE.update(values);STATE['heartbeat']=utc();atomic(WORK/'health.json',STATE)
 
-def ch(sql):
-    request=urllib.request.Request(os.environ.get('BACKUP_CH_URL','http://clickhouse:8123')+'/?wait_end_of_query=1',data=sql.encode(),headers={'X-ClickHouse-User':os.environ['BACKUP_CH_USER'],'X-ClickHouse-Key':os.environ['BACKUP_CH_PASSWORD']})
+def ch(sql,query_id=None):
+    request=urllib.request.Request(os.environ.get('BACKUP_CH_URL','http://clickhouse:8123')+'/?wait_end_of_query=1'+('&query_id='+query_id if query_id else ''),data=sql.encode(),headers={'X-ClickHouse-User':os.environ['BACKUP_CH_USER'],'X-ClickHouse-Key':os.environ['BACKUP_CH_PASSWORD']})
     with urllib.request.urlopen(request,timeout=60) as response:
         return response.read().decode()
 
@@ -105,6 +105,26 @@ def dataset_verified():
     except (OSError,ValueError):
         return False
 
+def snapshot_fence():
+    # Results/feed/commit tables need one quiet publication interval while the
+    # native backup collects their parts. Capture continues; replay uses the
+    # older ingest checkpoint already saved in this job.
+    outbox=ROOT/'state/change-feed-outbox'
+    if outbox.exists() and list(outbox.glob('*.json')):return None
+    value=ch("SELECT toString((SELECT max(result_version) FROM pixel.identity_results_v1)) results, "
+             "toString((SELECT max(result_version) FROM pixel.identity_changes_v1)) feed, "
+             "toString((SELECT max(version) FROM pixel.identity_change_commits_v1)) commits FORMAT JSONEachRow")
+    fence=json.loads(value)
+    if outbox.exists() and list(outbox.glob('*.json')):return None
+    return fence
+
+def retire_native_job(active_file,job,status):
+    atomic(WORK/('database-failure-'+job['name']+'.json'),{'job':job,'status':status,'at':utc()})
+    active_file.rename(WORK/('database-abandoned-'+job['name']+'-'+job['id']+'.json'))
+    directory=os.open(WORK,os.O_DIRECTORY)
+    try:os.fsync(directory)
+    finally:os.close(directory)
+
 def database(bucket):
     if not dataset_verified():
         publish(database={'status':'waiting_for_verified_migration'});return
@@ -118,31 +138,39 @@ def database(bucket):
         # later operational archive's cursor without reconciliation.
         job['progress']=json.loads((ROOT/'state/progress.json').read_text())
         job['ingest_checkpoint']=json.loads((ROOT/'logs/ingest-checkpoint.json').read_text())
+        job['snapshot_fence_before']=snapshot_fence()
+        if job['snapshot_fence_before'] is None:raise RuntimeError('Publisher busy; postpone native snapshot')
         atomic(active_file,job)
     name=job['name'];destination="File('/var/lib/clickhouse/backups/"+name+"')"
-    if not (NATIVE/name/'.backup').exists():
+    if not (NATIVE/name/'.backup').exists() or not job.get('snapshot_verified'):
         statuses=ch("SELECT status FROM system.backups WHERE id='"+job['id']+"' FORMAT JSONEachRow").splitlines()
         if not statuses:
+            if (NATIVE/name/'.backup').exists():raise RuntimeError('Unverified completed snapshot; inspect before recovery')
             settings="id='"+job['id']+"'"
             if job['base']:settings+=",base_backup=File('/var/lib/clickhouse/backups/"+job['base']+"')"
-            ch('BACKUP '+DATABASES+' TO '+destination+' SETTINGS '+settings+' ASYNC FORMAT JSONEachRow')
+            ch('BACKUP '+DATABASES+' TO '+destination+' SETTINGS '+settings+' ASYNC FORMAT JSONEachRow',query_id=job['id'])
         while True:
             records=ch("SELECT status,num_files,total_size,uncompressed_size,compressed_size FROM system.backups WHERE id='"+job['id']+"' FORMAT JSONEachRow").splitlines()
             if not records:raise RuntimeError('Native backup status lost; inspect private active state before retry')
             status=json.loads(records[0]);publish(database={'name':name,'phase':'native_snapshot',**status})
-            if status['status']=='BACKUP_CREATED':break
-            if status['status'] in ['BACKUP_FAILED','BACKUP_CANCELLED']:
-                # A failed native snapshot cannot be resumed by polling its ID.
-                # Preserve its exact job/partial files; the next attempt must use
-                # a new identity and new pre-snapshot checkpoints.
-                atomic(WORK/('database-failure-'+job['name']+'.json'),{'job':job,'status':status,'at':utc()})
-                active_file.rename(WORK/('database-abandoned-'+job['name']+'-'+job['id']+'.json'))
-                directory=os.open(WORK,os.O_DIRECTORY)
-                try:os.fsync(directory)
-                finally:os.close(directory)
+            if status['status'] in ['BACKUP_FAILED','BACKUP_CANCELLED'] or (job.get('snapshot_rejected') and status['status']=='BACKUP_CREATED'):
+                retire_native_job(active_file,job,status)
                 raise RuntimeError('Native backup failed; preserved failed job for a fresh retry')
-            if status['status']!='CREATING_BACKUP':raise RuntimeError('Native backup status unexpected; preserved active job')
+            if job.get('snapshot_rejected'):raise RuntimeError('Rejected snapshot still draining; no upload permitted')
+            if status['status'] not in ['CREATING_BACKUP','BACKUP_CREATED']:
+                raise RuntimeError('Native backup status unexpected; preserved active job')
+            if not job.get('snapshot_verified') and (status['status']=='BACKUP_CREATED' or status.get('num_files',0)>0):
+                before=job.get('snapshot_fence_before');after=snapshot_fence()
+                if before is None or after is None or before!=after:
+                    job['snapshot_rejected']=True;atomic(active_file,job)
+                    if status['status']=='CREATING_BACKUP':
+                        ch("KILL QUERY WHERE query_id='"+job['id']+"' AND user=currentUser() ASYNC FORMAT JSONEachRow")
+                    else:retire_native_job(active_file,job,status)
+                    raise RuntimeError('Publication changed during snapshot collection; no upload permitted')
+                job.update(snapshot_verified=True,snapshot_fence_after=after);atomic(active_file,job)
+            if status['status']=='BACKUP_CREATED':break
             if STOP.wait(10):return
+    if not job.get('snapshot_verified'):raise RuntimeError('Snapshot consistency not verified; no upload permitted')
     files=sorted(p for p in (NATIVE/name).rglob('*') if p.is_file() and p.name!='.backup')
     files.append(NATIVE/name/'.backup')
     for file in files:
@@ -181,7 +209,7 @@ def run(mode):
     for sig in [signal.SIGINT,signal.SIGTERM]:signal.signal(sig,lambda *_:STOP.set())
     while not STOP.is_set():
         try:
-            publish(failed=False,started_at=utc());bucket=b2()
+            publish(failed=False,error_type=None,started_at=utc());bucket=b2()
             if mode in ['once','daemon','operational']:operational(bucket)
             if mode in ['once','daemon','raw']:raw_logs(bucket)
             if mode in ['once','daemon','database']:database(bucket)

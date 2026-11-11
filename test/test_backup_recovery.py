@@ -21,11 +21,11 @@ class BackupRecoveryTests(unittest.TestCase):
     failure=json.loads((work/'database-failure-failed.json').read_text())
     self.assertEqual(failure['status']['status'],'BACKUP_FAILED')
    queries=[]
-   def stopped_query(sql):
+   def stopped_query(sql,**kwargs):
     queries.append(sql)
     if sql.startswith('BACKUP '):raise RuntimeError('stop after new native command')
     return ''
-   with patch.multiple(backup,ROOT=root,WORK=work,NATIVE=native),patch.object(backup,'dataset_verified',return_value=True),patch.object(backup,'publish'),patch.object(backup,'ch',side_effect=stopped_query):
+   with patch.multiple(backup,ROOT=root,WORK=work,NATIVE=native),patch.object(backup,'dataset_verified',return_value=True),patch.object(backup,'snapshot_fence',return_value={'results':'1','feed':'1','commits':'1'}),patch.object(backup,'publish'),patch.object(backup,'ch',side_effect=stopped_query):
     with self.assertRaisesRegex(RuntimeError,'stop after new native command'):backup.database(None)
    fresh=json.loads(active.read_text())
    self.assertNotEqual(fresh['id'],old['id'])
@@ -40,5 +40,61 @@ class BackupRecoveryTests(unittest.TestCase):
    with patch.multiple(backup,WORK=root,NATIVE=root/'native'),patch.object(backup,'dataset_verified',return_value=True),patch.object(backup,'publish'),patch.object(backup,'ch',side_effect=['{"status":"CREATING_BACKUP"}','']):
     with self.assertRaisesRegex(RuntimeError,'status lost'):backup.database(None)
    self.assertEqual(json.loads(active.read_text()),job)
+
+class SnapshotConsistencyTests(unittest.TestCase):
+ def fixture(self,root):
+  (root/'state').mkdir();(root/'logs').mkdir();(root/'backup').mkdir();(root/'native').mkdir()
+  (root/'state/progress.json').write_text('{"completed_until":"2026-11-11T00:00:00Z"}')
+  (root/'logs/ingest-checkpoint.json').write_text('{"offset":100}')
+
+ def run_completed_snapshot(self,root,fences):
+  calls=[];uploads=[]
+  def query(sql,**kwargs):
+   calls.append((sql,kwargs))
+   job=json.loads((root/'backup/database-active.json').read_text())
+   if sql.startswith('BACKUP '):
+    folder=root/'native'/job['name'];folder.mkdir();(folder/'.backup').write_text('fixture metadata')
+    return ''
+   if 'SELECT status FROM' in sql:return ''
+   return '{"status":"BACKUP_CREATED","num_files":1}'
+  def upload(bucket,file,key):
+   uploads.append(key);return {'key':key,'bytes':file.stat().st_size,'sha256':'fixture'}
+  with patch.multiple(backup,ROOT=root,WORK=root/'backup',NATIVE=root/'native'),patch.object(backup,'dataset_verified',return_value=True),patch.object(backup,'publish'),patch.object(backup,'snapshot_fence',side_effect=fences),patch.object(backup,'ch',side_effect=query),patch.object(backup,'upload',side_effect=upload):
+   backup.database(None)
+  return calls,uploads
+
+ def test_only_quiet_complete_snapshot_is_uploaded_and_keeps_older_replay_boundary(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory);self.fixture(root)
+   fence={'results':'123','feed':'123','commits':'123'}
+   calls,uploads=self.run_completed_snapshot(root,[fence,fence])
+   self.assertEqual(len(uploads),2)
+   self.assertTrue(uploads[-1].endswith('/manifest.json'))
+   manifest=json.loads(next((root/'backup').glob('*-manifest.json')).read_text())
+   self.assertTrue(manifest['snapshot_verified'])
+   self.assertEqual(manifest['snapshot_fence_before'],manifest['snapshot_fence_after'])
+   self.assertEqual(manifest['ingest_checkpoint'],{'offset':100})
+   native=[c for c in calls if c[0].startswith('BACKUP ')][0]
+   self.assertEqual(native[1]['query_id'],manifest['id'])
+   self.assertFalse((root/'backup/database-active.json').exists())
+
+ def test_concurrent_publication_rejects_even_a_completed_snapshot_without_upload(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory);self.fixture(root)
+   with patch.object(backup,'upload',side_effect=AssertionError('Rejected snapshot must not upload')):
+    with self.assertRaisesRegex(RuntimeError,'Publication changed'):
+     self.run_completed_snapshot(root,[{'results':'1'},{'results':'2'}])
+   jobs=list((root/'backup').glob('database-abandoned-*'))
+   self.assertEqual(len(jobs),1)
+   self.assertTrue(json.loads(jobs[0].read_text())['snapshot_rejected'])
+   self.assertFalse((root/'backup/database-success.json').exists())
+   self.assertFalse(list((root/'backup').glob('*-manifest.json')))
+
+ def test_pending_outbox_defers_before_starting_any_native_operation(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory);self.fixture(root);outbox=root/'state/change-feed-outbox';outbox.mkdir();(outbox/'pending.json').write_text('{}')
+   with patch.multiple(backup,ROOT=root,WORK=root/'backup',NATIVE=root/'native'),patch.object(backup,'dataset_verified',return_value=True),patch.object(backup,'publish'),patch.object(backup,'ch',side_effect=AssertionError('Busy publisher must not start backup')):
+    with self.assertRaisesRegex(RuntimeError,'Publisher busy'):backup.database(None)
+   self.assertFalse((root/'backup/database-active.json').exists())
 
 if __name__=='__main__':unittest.main()
