@@ -1,3 +1,204 @@
+LIVE VERIFIED BOT-PROTECTION UPDATE — 2026-11-11T10:54:52.395420+00:00. Supersedes older image/health observations below.
+
+Capture, sole worker and new hourly bot-guard are LIVE on
+identity-pixel/app:1.1.0-botguard2, exact image
+sha256:005ebb2257d82c206ef05f439999d5b9cea80f5ee3e3f9b28a537857a5c543e0.
+Source is main 2bddda5 plus uncommitted bot-protection changes; the image label
+explicitly says working-tree. All seven owned services were healthy at verification.
+Backup remains cutover3; ClickHouse/backup/tunnel were not recreated. Own edge is
+back on capture:8876. Both temporary candidates exited cleanly and were removed;
+bind-mounted JSONL is preserved. No second resolver or host cron was added.
+
+Reviewed crawler signatures, including OAI-SearchBot, OAI-AdsBot, GPTBot and
+ChatGPT-User, are blocked on both identity hosts at Cloudflare and before capture.
+The resolver excludes matching historical observations; existing result records
+are preserved. This is conservative signature filtering, not proven 99.9% bot
+classification. Unknown candidates are queued for review, never auto-promoted or
+IP-blocked. Read docs/BOT_PROTECTION.md for scope, hourly service and rollback.
+
+The first botguard1 resolver attempt exposed a ClickHouse aggregate-alias error.
+It was stopped, fixed with a qualified column in botguard2, and validated against
+the actual source database. The new worker then completed two checkpoint windows
+with zero error results, caught up to 2026-11-11T10:51:43Z at 10:53:59Z. Previous
+checkpoint/outbox/backfill state was preserved, never reset. Daily backfill is
+running with the original schedule still pending completion; it can delay later
+incremental cycles. Provider/yield warnings remain visible and are not fixed by
+bot filtering. Do not describe the full pipeline as permanently caught up.
+
+The exact botguard2 image passed all 129 tests. Live source candidate and metadata
+queries passed. Hourly guard passed 18 blocked probes and two browser controls;
+latest successful check 2026-11-11T10:53:43Z. Twelve final public probes passed,
+including ten bot rejections and two normal-browser responses. Private evidence:
+migration/bot-guard-rollout/. Historical investigation:
+docs/PIXEL_FETCH_REVIEW_2026-11-11.md (four OAI-labelled prior result IDs retained).
+
+Full B2 remote backup/restore-chain validation and final standalone sign-off are
+still PENDING. No readiness marker was created. Preserve shared originals, all
+logs/checkpoints/outbox, and existing owner edits. Regenerate secrets/bot-guard.env
+with the normal private configuration during restore; do not print credentials.
+
+--- Earlier observations retained ---
+
+LIVE VERIFIED UPDATE — 2026-11-11T00:33:51.433764+00:00. Supersedes older observations below.
+
+Runtime cutover is LIVE. Source capture/worker use feed6 (code58924fd), backup
+uses cutover3 (code69dcf2b). All six owned runtime services are healthy. Source
+main is2bddda5; only the original three dirty owner files remain. Normal source
+resolution is caught up, taking roughly12–16seconds per five-minute cycle.
+Resolver/replay errors are zero in the confirmed runs. The rotating128-key
+monitor sample has zero unresolved/error results and zero consumer scan failures.
+Provider error/yield warnings still exist and remain visible for investigation.
+
+API feed is LIVE atb7d45b6, with flag persisted in Infisical and host environment.
+All seven API services are healthy;5,284unit +2,221integration passed,18existing
+skips. Source intake collected20,000publications in about30seconds and correctly
+paused/refilled at its bound. Matching acknowledged2,000publications and wrote
+1,581link updates in its first two cycles; it is still draining backlog behind
+builder readiness/event matching/profile writes. Do not claim whole-pipeline
+catch-up is complete or all identity conflicts/provider failures are fixed.
+
+The supervised native retry completed; its transient user unit is inactive.
+Current native job20261111T001425Z is still copying, with its ID and older replay
+checkpoints preserved. Its initial publisher-pause snapshot was verified and
+attached before upgrading backup code. Future retries verify quiet results/feed/
+commit versions and empty outbox before accepting snapshots; inconsistent or
+unknown snapshots cannot upload. Actual backup-role fence and own-query cancel
+checks passed. Eight tests passed in the exact cutover3 image. Cap128MiB/s,
+future execution budget24h; current initial job retains its prior6h budget.
+Operational archives were downloaded/hashed and raw snapshots uploaded. Full
+remote database completion and complete restore-chain validation are PENDING.
+No standalone-ready marker is fabricated. Keep originals and partial native jobs.
+
+Temporary candidate/replay/recovery containers were removed; the stopped buffer
+was also removed only after verified drainage and preserved bind-mounted logs.
+No recurring host cron was added. Only the canonical worker owns resolution.
+Read docs/CUTOVER_2026-11-10.md, docs/STANDALONE.md and docs/CHANGE_FEED.md for
+recovery. Preserve all checkpoints/outbox/JSONL, shared DBs/grants and networks.
+Use SSH IdentityAgent=none with the explicit key if the local SSH agent stalls;
+that agent timeout did not mean the source server was down.
+
+--- Earlier observations retained ---
+
+LIVE UPDATE — November 11, 00:15 UTC. Supersedes older status below.
+
+Capture AND sole canonical worker are LIVE/HEALTHY on app feed6, exact image
+f22f737fb2f566fb6cea97e26e49243e6929fb77d5b3ef8a8a2f81e341d64afa, code58924fd.
+Source resolver caught up at23:59 with zero errors; subsequent five-minute passes
+take12–15seconds with acknowledged checkpoints and no resets. Dataset and feed
+baseline verified; buffer finite frontier fully replayed; reader compatibility
+cut over with old physical data/original grants preserved. Source main2eff0c1.
+Public edge upstream is capture:8876. Temporary candidate drained/removed.
+Old stopped buffer is retained for rollback; it is not an active writer.
+
+DO NOT START ANOTHER RESOLVER. Worker owns replay/resolution/monitor/backfill.
+Private source-cutover-verification.json verifies all five live source services,
+fresh traffic, empty outbox, preserved buffer frontier and reader compatibility.
+All126 app-image tests passed,5 backup-image tests passed. Exact UInt64 primary
+matching and status-first lookup improvements are live. Current scoped backup
+profile is21600seconds/128MiB/s; normal account query bounds remain120seconds.
+Actual backup-account settings and10krow restore fingerprint were verified.
+
+BACKUP REMAINS INCOMPLETE. Initial225527 timed out; failed job/files preserved.
+Next234949 competed with live reads. Its daemon was STOPPED and its specific
+native query cancellation was accepted; large native file copies are still
+draining before terminal cancellation. DO NOT RESTART CLICKHOUSE TO FORCE IT.
+The named transient user unit identity-pixel-capped-native-retry.service owns
+one capped retry. It waits only for that exact job to become terminal, preserves
+failed state, briefly pauses the canonical worker, recovers any outbox, starts
+and verifies a fresh quiescent capped snapshot, then restores worker in finally.
+If the old snapshot completes first, it resumes the existing verified upload.
+Inspect systemctl --user status / journalctl --user -u for this exact unit,
+migration/capped-native-retry.py, migration/capped-native-retry-result.json,
+and state/backup/health.json. Do not launch another backup/controller manually.
+No recurring host identity cron was added. Full remote completion and final
+standalone-ready sign-off remain pending; original data and partial files stay.
+
+API is currently on the separately deployed Everyinfra997b9aa. Only the identity
+flag was changed in its host environment/Infisical; the guarded b7d45b6 release
+is still running all required tests before live recreation. Do not call API
+feed active until its actual worker says change-feed and business checks pass.
+Source publication stays enabled. No customer pixel reinstall is required.
+
+Read docs/CUTOVER_2026-11-10.md for measurements, current recovery and boundaries.
+Preserve shared databases, grants, networks, all checkpoints, JSONL and outbox.
+
+--- Earlier observations retained ---
+
+LIVE UPDATE — November 10, 23:50 UTC. This supersedes older status below.
+
+All graph/history/capture data and 9,081,192 baseline results/feed were verified.
+Owned capture now runs healthy feed6, image f22f737fb2f566fb6cea97e26e49243e6929fb77d5b3ef8a8a2f81e341d64afa,
+code58924fdaaf3f343e6a596ce00a93f2c00e44891f. Both public hosts use own edge/tunnel,
+upstream capture:8876. Candidate was drained/removed; old stopped buffer is retained.
+Old physical results and shared original databases remain preserved. Scoped API
+compatibility readers now reach owned results/feed/commits, with original grants.
+
+The finite old buffer frontier was fully replayed before resolver continuation,
+zero pending ranges. Sole manual feed6 resolver is catching up; canonical worker
+remains stopped until that run exits. Check migration/resolver-catchup-feed6-1.log
+and state/progress.json, never start a second resolver or reset a checkpoint.
+New status-first reads measured 6,648 ->377 ms on 1,000 actual IDs, full status
+parity and 96% fewer bytes. Exact UInt64 primary lookup fixes a verified JavaScript
+rounding false miss; cache algorithm revision invalidates old misses. All126 app
+image tests passed. Bounded prior-window recheck finished with zero errors and
+no new identities in that interval. Installed customer pixels need no change.
+
+API remains results mode until source catch-up/business verification and guarded
+API flag release. dataset-ready.json is legitimate; final standalone-ready is
+absent. Do not fake readiness or rerun bootstrap over live publication history.
+
+Initial native backup FAILED the inherited 120-second execution limit. Failure
+job and partial files are preserved; full remote database backup is incomplete.
+Operational and raw backups succeeded. Scoped backup timeout migration applied:
+backup account21600 seconds, normal accounts remain120. New tested backup image
+cutover2/56e4e26 passed5 guard/recovery tests and real10,000-row backup/restore
+full-field parity. It preserves terminal failed jobs then permits fresh retry;
+missing native status still fails closed. Operational/database manifests now
+preserve older ingest checkpoint too. Fresh full snapshot is next while the sole
+resolver is stopped between runs; retain originals until completed/verified.
+Do not broadly reconcile Compose or delete original shared data/grants/networks.
+
+--- Earlier observations retained ---
+
+LIVE UPDATE 2026-11-10T22:38:51.011247+00:00: API identity optimization cutover
+
+All 25 reference parts, 80 days of raw/payload history, 71 event-history days,
+all five current capture tables and all 9,081,192 final results were verified.
+The original three checkpoints remain byte-for-byte unchanged. dataset-ready.json
+is legitimate and present; standalone-ready.json is still absent. The baseline
+change-feed copy/fingerprint is running; no API feed activation yet.
+
+Original identity capture and worker are stopped. Public identity hosts use the
+healthy own tunnel/edge and temporary CH_WRITE=0 JSONL buffer. Do not start a
+second resolver or broadly reconcile Compose. New tested application image is
+identity-pixel/app:1.1.0-feed4 (source35d69b1); backup image is
+identity-pixel/backup:1.1.0-cutover1 (sourcee1c753f). Neither normal source runtime
+service has been cut over yet. New operational backup was downloaded/checksummed;
+raw backup completed. Full native database backup has not started/completed.
+
+Current source main is ceb75d4. Migration verification fixes bound FINAL reads
+per day and normalize the cross-version nullable-port hash without omitting any
+field. Backup starts only after verified dataset, avoiding the old circular
+standalone-ready dependency. Its three guards passed inside the actual image.
+
+Next: finish verified feed bootstrap; test real API reader credentials, ordered
+committed pagination and complete row parity; atomically preserve/exchange the
+old host result table; start target capture and gracefully switch edge; stop the
+buffer and record/replay its finite JSONL frontier before the resolver advances.
+Preserve progress, pending bytes, source originals, outbox and all grants. Then
+resume sole resolver and verify catch-up before the guarded API flag release.
+
+The older notes below describe earlier observations. Runtime and current manifests
+take precedence. Logs: migration/feed-activation-bootstrap.log and
+migration/final-dataset-verification.log.
+
+--- Older observations ---
+
+LIVE UPDATE 2026-11-10 18:53 UTC: read the top of docs/HANDOFF.md first.
+Traffic is now on the own tunnel/edge and temporary JSONL-only buffer collector.
+Original worker is stopped; original capture is stopping. Full migration is active.
+The older inventory below is superseded by that live update.
+
 PIXEL IDENTITY — migration handoff, verified 2026-11-10 18:40 UTC
 
 READ FIRST: docs/HANDOFF.md is the current migration inventory and remaining work.

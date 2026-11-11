@@ -1,3 +1,4 @@
+import { humanEventSQL } from './bot-policy.mjs';
 import { spawn } from 'node:child_process';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -188,6 +189,7 @@ FROM
         argMin(custom_params, received_at) AS custom_params
     FROM pixel_identity.rktad_sync_hit_events_all
     WHERE event_kind = 'identity'
+      AND ${humanEventSQL()}
       AND pixel_id_ok = 1
       AND pppid != ''
       AND match(sha256, '^[0-9a-f]{64}$')
@@ -205,6 +207,7 @@ FROM
         argMin(custom_params, received_at) AS custom_params
     FROM pixel_identity.rktad_sync_hit_events_all
     WHERE event_kind = 'identity'
+      AND ${humanEventSQL()}
       AND pixel_id_ok = 1
       AND pppid != ''
       AND match(md5, '^[0-9a-f]{32}$')
@@ -245,7 +248,7 @@ function candidateCorrelationKey(candidate) {
   return `${candidate.sourcePixelId}:${candidate.pppid}`;
 }
 
-async function lookupEventMetadata(candidates, config) {
+export async function lookupEventMetadata(candidates, config) {
   const correlationKeys = [...new Set(candidates.map(candidateCorrelationKey))];
   if (!correlationKeys.length) return new Map();
   const query = `
@@ -268,8 +271,8 @@ SELECT
         nullIf(argMinIf(page_host, received_at, event_kind = 'loader' AND page_host != ''), ''),
         nullIf(argMinIf(page_host, received_at, event_kind = 'identity' AND (md5 != '' OR sha256 != '') AND page_host != ''), '')
     ) AS page_host
-FROM pixel_identity.rktad_sync_hit_events_all
-WHERE correlation_key IN (${correlationKeys.map(quoteString).join(',')})
+FROM pixel_identity.rktad_sync_hit_events_all AS events
+WHERE correlation_key IN (${correlationKeys.map(quoteString).join(',')}) AND ${humanEventSQL('events.user_agent')}
 GROUP BY correlation_key
 FORMAT JSONEachRow`;
   const metadata = new Map();

@@ -1,3 +1,4 @@
+import { humanEventSQL } from '../src/bot-policy.mjs';
 // Read-only source checks; only private operational state is written. No webhook.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -62,10 +63,10 @@ async function unresolvedSample(config) {
     signal: AbortSignal.timeout(20000), body: `SELECT id FROM (
       SELECT lower(hex(SHA256(concat('rktad',char(0),lower(pixel_id),char(0),pppid,char(0),'md5',char(0),md5)))) id
       FROM pixel_identity.rktad_sync_hit_events_all WHERE received_at>=now()-INTERVAL 24 HOUR AND received_at<now()-INTERVAL 20 MINUTE
-      AND event_kind='identity' AND pixel_id_ok=1 AND pppid!='' AND match(md5,'^[0-9a-f]{32}$')
+      AND event_kind='identity' AND ${humanEventSQL()} AND pixel_id_ok=1 AND pppid!='' AND match(md5,'^[0-9a-f]{32}$')
       UNION ALL SELECT lower(hex(SHA256(concat('rktad',char(0),lower(pixel_id),char(0),pppid,char(0),'sha256',char(0),sha256)))) id
       FROM pixel_identity.rktad_sync_hit_events_all WHERE received_at>=now()-INTERVAL 24 HOUR AND received_at<now()-INTERVAL 20 MINUTE
-      AND event_kind='identity' AND pixel_id_ok=1 AND pppid!='' AND match(sha256,'^[0-9a-f]{64}$'))
+      AND event_kind='identity' AND ${humanEventSQL()} AND pixel_id_ok=1 AND pppid!='' AND match(sha256,'^[0-9a-f]{64}$'))
       GROUP BY id ORDER BY cityHash64(id,intDiv(toUnixTimestamp(now()),300)) LIMIT 128
       SETTINGS max_threads=1,max_execution_time=15,max_memory_usage=1073741824 FORMAT JSONEachRow` });
   if (!response.ok) throw new Error('source observation check failed');

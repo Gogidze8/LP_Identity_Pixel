@@ -18,6 +18,7 @@ Read the handoff and dated cutover record before operating services.
 | [Agent instructions](AGENTS.md) | Ownership, invariants, and operational guardrails |
 | [Deployment runbook](DEPLOYMENT.txt) | Current live state and safe inspection commands |
 | [Agent handoff](docs/HANDOFF.md) | Exact images, ClickHouse details, migration evidence, unfinished work |
+| [Bot protection](docs/BOT_PROTECTION.md) | Continuous blocking, hourly verification, conservative signatures and limitations |
 | [November 10 cutover and recovery](docs/CUTOVER_2026-11-10.md) | Verified data, tested images, current activation boundary and safe recovery |
 | [Standalone architecture and recovery](docs/STANDALONE.md) | Intended final topology, credentials, backups, and recovery |
 | [Change-feed operation and rollback](docs/CHANGE_FEED.md) | Indexed publication, unchanged-result suppression, verified bootstrap, tests, monitoring and recovery; activation remains opt-in |
@@ -25,12 +26,12 @@ Read the handoff and dated cutover record before operating services.
 
 ## Images and database
 
-The tested target capture and worker share **`identity-pixel/app:1.1.0-feed6`**
+The live capture, worker and hourly bot guard share **`identity-pixel/app:1.1.0-botguard2`**
 ([Dockerfile](Dockerfile)), based on Node 22.22.0 Alpine. Backup has its own
 **`identity-pixel/backup:1.1.0-cutover3`** image ([Dockerfile.backup](Dockerfile.backup)),
 based on Python 3.12 Alpine with b2sdk 2.10.2. Images are built locally; no image
-registry publication has been performed. The exact app image passed all 126 Node tests. Capture now runs feed6;
-the sole resolver has caught up and is healthy. Consult the cutover record.
+registry publication has been performed. The exact app image passed all 129 Node tests.
+Consult the latest deployment/handoff entry for current resolver lag and health.
 
 ClickHouse uses the official **`clickhouse/clickhouse-server:26.1.2.11-alpine`**
 image pinned by digest in Compose; it is not a custom database image.
@@ -52,7 +53,7 @@ versioned identity results. It also runs provider and consumer monitoring.
 IP/company/form/partner functionality belongs to `/projects/LP_IP2Company`.
 
 The intended standalone services are ClickHouse, schema initialization, capture,
-worker, Caddy ingress, optional Cloudflare Tunnel, and B2 backup. The own tunnel
+worker, hourly bot guard, Caddy ingress, optional Cloudflare Tunnel, and B2 backup. The own tunnel
 and edge currently route both public identity hosts to the owned capture.
 The private B2 bucket is `leadpipe-identity-pixel-production`; fresh operational
 and raw backups succeeded, including operational download/checksum verification.

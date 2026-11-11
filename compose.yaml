@@ -159,12 +159,12 @@ services:
       retries: 3
       start_period: 180s
   capture:
-    image: identity-pixel/app:1.1.0-feed6
+    image: identity-pixel/app:1.1.0-botguard2
     build:
       context: .
       args:
-        APP_VERSION: "1.1.0-feed6"
-        SOURCE_REVISION: "58924fdaaf3f343e6a596ce00a93f2c00e44891f"
+        APP_VERSION: "1.1.0-botguard2"
+        SOURCE_REVISION: "2bddda5-botguard2-working-tree"
     container_name: identity-pixel-capture
     init: true
     restart: unless-stopped
@@ -187,8 +187,35 @@ services:
       clickhouse: {condition: service_healthy}
       db-init: {condition: service_completed_successfully}
     logging: *logging
+  bot-guard:
+    image: identity-pixel/app:1.1.0-botguard2
+    container_name: identity-pixel-bot-guard
+    command: [node, scripts/bot-guard.mjs]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file: ./secrets/bot-guard.env
+    environment:
+      BOT_GUARD_STATE_DIR: /app/bot-state
+    volumes:
+      - ./state/bot-guard:/app/bot-state
+    networks: [identity_private]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    depends_on:
+      capture: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, scripts/bot-guard.mjs, health]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    logging: *logging
   worker:
-    image: identity-pixel/app:1.1.0-feed6
+    image: identity-pixel/app:1.1.0-botguard2
     container_name: identity-pixel-worker
     command: [node, scripts/worker.mjs]
     init: true

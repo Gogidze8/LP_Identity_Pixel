@@ -47,6 +47,7 @@ def configure():
         'IDENTITY_SOURCE_CH_URL':'http://clickhouse:8123','IDENTITY_SOURCE_CH_USER':'identity_source','IDENTITY_SOURCE_CH_PASSWORD':accounts['source'],
         'IDENTITY_HOST_CH_URL':'http://clickhouse:8123','IDENTITY_HOST_CH_USER':'pixel_identity_resolver','IDENTITY_HOST_CH_PASSWORD':accounts['host'],
         'IDENTITY_STATE_DIR':'/app/state','IDENTITY_HEALTH_FILE':'/app/state/health.json','IDENTITY_CHECKPOINT_FILE':'/app/state/progress.json'})
+    settings(folder/'bot-guard.env',{'CH_HTTP_URL':'http://clickhouse:8123','CH_USER':'identity_source','CH_PASSWORD':accounts['source']})
     settings(folder/'backup.env',{'BACKUP_CH_URL':'http://clickhouse:8123','BACKUP_CH_USER':'identity_backup','BACKUP_CH_PASSWORD':extra['backup']})
     for directory in ['data/clickhouse','data/clickhouse-logs','data/clickhouse/backups','state/backup','logs/edge']:(ROOT/directory).mkdir(mode=0o700,parents=True,exist_ok=True)
     print('Private standalone configuration prepared; credentials preserved')

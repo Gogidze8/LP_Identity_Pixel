@@ -7,6 +7,7 @@ import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ChSink } from './ch-sink.mjs';
+import { botSignature, isIdentityPath, BOT_POLICY_VERSION } from './bot-policy.mjs';
 
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_DIR = path.resolve(SOURCE_DIR, '..');
@@ -353,6 +354,19 @@ export async function createListener(config = readConfig()) {
     try {
       if (!IDENTITY_HOSTS.has(requestHostname(request)) || requestPathname(request.url) === '/a.js') {
         request.resume(); response.writeHead(404, { 'Cache-Control': 'no-store' }); response.end(); return;
+      }
+      const signature = isIdentityPath(requestPathname(request.url))
+        ? botSignature(headerValue(request, 'user-agent'), headerValue(request, 'sec-ch-ua')) : null;
+      if (signature) {
+        request.resume();
+        // Audit the decision, never the query string, cookies, IP or POST body.
+        // Replay excludes identity/capture rows; its request-ID acknowledgement remains.
+        await writer.write({ schema_version: 1, event: 'bot_blocked', request_id: requestId,
+          timestamp: startedAt.toISOString(), bot_policy: BOT_POLICY_VERSION, bot_signature: signature,
+          request: { host: requestHostname(request), method: request.method, url: requestPathname(request.url) },
+          response: { status: 403, mode: 'bot_blocked', bytes: 0 } });
+        response.writeHead(403, { 'Cache-Control': 'no-store', 'Content-Length': '0' });
+        response.end(); return;
       }
       const body = await captureBody(request, config.maxBodyBytes);
       const durationMs = Number(process.hrtime.bigint() - startedNs) / 1e6;

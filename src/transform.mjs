@@ -69,6 +69,7 @@ function sessionId(ip, ua, tsMs) {
 }
 
 function rawRow(record) {
+  if (record.event === 'bot_blocked') return null;
   const req = record.request || {};
   const attr = record.attribution || {};
   const cf = attr.cloudflare || {};
@@ -129,6 +130,7 @@ function hashPayload(body) {
 }
 
 function organizedRow(record) {
+  if (record.event === 'bot_blocked') return null;
   const req = record.request || {};
   const attr = record.attribution || {};
   const cf = attr.cloudflare || {};
@@ -213,6 +215,7 @@ function organizedRow(record) {
 }
 
 function payloadRow(record) {
+  if (record.event === 'bot_blocked') return null;
   const req = record.request || {};
   const attr = record.attribution || {};
   const cf = attr.cloudflare || {};

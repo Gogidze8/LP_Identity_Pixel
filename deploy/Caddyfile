@@ -8,7 +8,7 @@
     }
     @identity host cdn.rktad.com fortnum.leadpipe.com
     handle @identity {
-        reverse_proxy identity-pixel-capture:8876 {
+        reverse_proxy capture:8876 {
             header_up X-Origin-Peer-IP {remote_host}
             header_up X-Origin-Scheme https
         }
