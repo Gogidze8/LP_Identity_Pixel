@@ -1,3 +1,200 @@
+December 6, 12:02 UTC — Dedicated identity reader tuning
+
+External payload and verification reads were exceeding the caller's 2 GiB limit.
+The identity_reader account now clamps distributed reads to 512 rows per block and
+two threads. The account retains readonly=2 CONST and the existing row/byte scan
+defaults. deploy/reader-memory.sql is applied by the generated bootstrap. The
+database accepted the change live. Two formerly failing SELECTs passed direct
+replay, and both query shapes passed through the host reader bridge with the
+original caller memory and time limits. No service restart was necessary.
+
+Provider audit from 00:31:42 through 11:58 UTC counted 10,076 LI errors in
+51,486 starts, 8,726 TD errors in 51,250 starts and 4,694 FXF errors in 51,347
+starts. On lindas.com, 4,077 LI script errors and 4,014 TD fetch failures were
+recorded. A controlled Chromium visit completed all three legs with empty
+responses on lindas.com and certifiedrate.com. Motorsportsland had no observed
+leg starts on the diagnostic visit. Dankley reproduced site CSP blocks for all
+three providers. Its site owner can add https://b-code.liadm.com to the effective
+script-src-elem directive and https://a.usbrowserspeed.com and https://alocdn.com
+to connect-src on pages where these integrations are enabled, then retest with
+the site's normal consent flow. Existing policy and consent controls apply.
+Provider error-rate improvement remains unverified. Aggregate counts and the
+browser probe are under migration/reader-provider-audit-20261206/.
+
+LOOKUP EXPANSION AND REQUESTED BACKFILL COMPLETE — 2026-12-06T00:59:56.950Z.
+
+Final image: identity-pixel/app:1.2.3-efficient-schedule,
+sha256:aa7a624fb136f4f49cd2781f7d0d3bcf82783dd14be60ce487ea3534d28ad9db.
+179 exact-image tests passed; independent reviews, live canary and full recount
+passed. 52 acknowledged pages processed 510,813 results: all success, zero errors.
+All 510,789 frozen result IDs are present/resolved with unchanged observed_at and
+custom_params; no frozen status regressions. Completion and cursor/scheduling
+state are genuine, preserved in state/backfill-request-progress.json and schedule.
+
+Verified hash gains: 135,428 MD5 +1 SHA256 =135,429, all hash-verified EMAIL matches,
+zero additional full profiles. The frozen Nov20–Dec5 CSV has 469,910 HEMs total:
+92,597 unmatched BEFORE; 73,819 AFTER =49,975 MD5 +23,844 SHA256 (18,778 recovered).
+Frozen all-time baseline: 3,121,952 HEMs; 641,989 unmatched BEFORE, 506,560 AFTER
+=332,939 MD5 +173,621 SHA256. New traffic is separate: 2,354 additional HEMs,
+including 378 unmatched. Current totals as of01:00UTC: 3,124,306 HEMs,506,938
+unmatched =333,185 MD5 +173,753 SHA256. Do not mix these populations.
+Evidence: migration/lookup-expansion-20261205/recounts/20261206T010000Z/summary.json.
+
+Both owned verified lookup indexes have 20,013,581 pairs, matching checksum
+14986490949527761300; future verified crack inserts feed both through MVs.
+Original graph/bridge/shared sources and browser/provider behavior are preserved.
+Only resolver enrichment changed; capture never performs graph lookup.
+
+The temporary targeted graph-miss cache was proven by complete successful scans
+of both profile sources (135,428 canonical hashes; zero ANY-row matches). Its
+schema/view/parts/registry fingerprint is unchanged after the full recovery.
+IDENTITY_BACKFILL_GRAPH_MISS_TABLE is now REMOVED from Compose; the completed
+request marker remains. Runtime worker resumed healthy at01:03:04UTC on the
+same final image, with the temporary graph-cache environment removed. Snapshot
+20261206T010202Z reached BACKUP_CREATED with matching before/after publisher fences;
+its paired pre-snapshot operational archive is identity/operational/20261206T010154Z/state.tar.gz.
+Native backup completed in B2 at01:16:45.746709UTC: 7,225 files,
+4,505,171,784 physical incremental bytes, acknowledged metadata and final manifest.
+The active job is absent and the one-off uploader exited0. Regular backup resumed
+on backup:1.2.5-progress-throughput, exact image
+sha256:8718af63e2c4e8b180cf185f70cd7de4d71db087840cba0753b2642b3f2043c2.
+25 exact-image tests passed. Sixteen uploads and durable progress commits every
+256 files/30seconds replace the prior32/5; only health snapshots omit fsync.
+The preserved upload resumed01:08:54 and completed01:16:45 including durable final
+publication, not a fresh-run benchmark. Remote-only isolated restore PASSED at
+01:24:35.677879UTC through24 chain members: registry5 rows/checksum
+15231718597169388120 and canary2 rows/checksum15963445422772524825 match live.
+Both new lookup indexes are present in native metadata/data. The selective audit
+needed five one-byte cross-table deduplication dependencies from older bases;
+these were fetched/hash-verified before the successful retry. Both test databases
+were UUID-guarded and removed; production tables were untouched. This verifies
+small-table restoration and chain access, not a full production database restore.
+All eight runtime services were healthy at01:17:59UTC; provider-yield alerts remain.
+Evidence: migration/lookup-expansion-deploy-20261206/final-backup-complete.json;
+migration/lookup-backup-restore-20261206/lookup-restore-20261206T011733Z-7d7168d6/retry-28ee7f98/summary.json.
+
+Runtime tuning: 10,000 rows/page and batch; HOST4threads/16GiB query memory,
+8192-row blocks/4MiB query size/64MiB HTTP response buffer. Synchronous inserts and
+wait_end_of_query preserve ACK semantics. Health snapshots use atomic private
+replacement without fsync; every actual schedule transition, checkpoint and outbox
+remains fully synced. Identical schedule snapshots skip redundant writes only.
+ClickHouse container16CPU/128GiB, server query-memory cap64GiB; no global VM change.
+
+Private state holds the 67 extra verified pairs, 135,429 recovery targets and
+full negative proof/cache snapshot. Restore ALL backfill progress/schedule files
+from an operational archive BEFORE the selected native snapshot; never pair a
+later completed_request with older data. Incremental/ingest checkpoints also obey
+that rule. The original source checkpoints were never reset to hide lag.
+No standalone-ready marker was manufactured. Full DB restore rehearsal remains
+separate. Existing provider-yield alerts remain visible; this does not repair
+upstream browser/provider yield. See docs/LOOKUP_EXPANSION_2026-12-06.md.
+
+BACKUP UPDATE LIVE — 2026-12-05T22:21:31Z.
+
+Only backup was recreated on identity-pixel/backup:1.2.4-fast-retention,
+sha256:2996012b95dfd30c267214ef130290abb473d603c5658768590c4fc6871f2c9c.
+Snapshot 20261205T204357Z completed remotely at 22:27:43 UTC: 9,568 files,
+27.77 GB physical incremental data, metadata and completion manifest verified.
+It finished 22 minutes after parallel uploading began, including tuning restarts;
+the bulk phase measured 124 MB/s. Nineteen isolated backup tests passed.
+Cleanup removed 243.22 GB: 533 replayed/archived raw journals and two unreferenced
+failed snapshots. Audited paths were confirmed absent; disk fell from 85% to 84%.
+A small table restored from an isolated B2 download through all 23 completed
+chain members matched live count (3) and checksum (1149623403390916454).
+The verification database was removed. Full production database restore rehearsal
+and standalone sign-off remain outstanding; no readiness marker was created.
+Details: docs/BACKUP_IMPROVEMENTS_2026-12-05.md.
+
+Tunnel health checks hit the 128-thread/process cap (Go newosproc/errno 11 while
+the tunnel already used 102 threads). Raised only its live pids limit to 256 and
+persisted in Compose, without restart/recreation. Readiness recovered and
+consecutive checks passed. Resolver backfill timeouts and
+scheduler blocking remain unresolved even when worker health briefly recovers.
+Provider data, browser-policy failures and recommendations are documented in
+docs/PROVIDER_REVIEW_2026-12-05.md.
+
+Guarded cleanup now owns only this project's logs/failed native snapshots:
+seven-day raw retention requires exact successful replay plus local hash and
+remote-object verification. Terminal failed/cancelled native snapshots must be
+older than seven days and unreferenced. Completed bases and remote objects are
+never automatically deleted. See DEPLOYMENT.txt and scripts/backup.py; evidence
+is in migration/backup-improvement-20261205/. Do not start a second backup writer,
+reset active upload state, or broadly recreate services. Capture/worker/database/
+bridge deployment and checkpoints were not changed by this update.
+
+PERMANENT READER-BRIDGE RECOVERY LIVE — 2026-11-20T10:32:12.776356+00:00. Supersedes older bridge/IP instructions below.
+
+External consumers KEEP the existing 100.106.15.79 endpoint, ports and credentials.
+Host identity_pixel_destination now targets fixed 127.0.0.1:19000, served by the
+new Compose-owned identity-pixel-reader-bridge (HAProxy 3.2.27 Alpine, digest pinned).
+HAProxy follows Docker DNS clickhouse:9000 and automatically recovers when the
+backend is absent, recreated, or assigned a different IP. No remote-server change
+or IP-rewriting job is required. This is an inbound compatibility adapter only.
+The database remains internal-only; the proxy publishes only on host loopback.
+
+Dedicated ClickHouse was recreated at 10:29:52 UTC with the same image, data/config
+mounts, limits and UID/GID. The live Docker endpoint NOW explicitly reserves
+172.30.88.5 (IPAMConfig.IPv4Address verified), matching Compose. Capture, ingress,
+and unrelated databases were NOT recreated. The sole worker and backup were
+stopped briefly and restarted at 10:30:10. Resolver/backfill checkpoints were
+unchanged during the pause; no resets, data deletion, grant changes or second
+resolver. All eight owned runtime services returned healthy.
+
+Validation: actual reader results/change-feed/commit queries recovered after the
+DB recreation without another bridge edit. A separate isolated integration test
+passed missing-backend startup, backend loss, replacement at a DIFFERENT IP and
+proxy restart. Native reader port is reachable on 127.0.0.1 and not on the Tailscale
+interface. All 494 captured HTTP records from 10:29:30 through 10:30:15 are present
+in raw_requests and have complete ingestion status. Replay recovered 41 buffered
+records, zero failures/pending ranges. First resumed resolver: 140 inserted,
+113 success, 27 notFound, zero errors. External reads resumed; full downstream
+application backlog completion is not claimed. Existing provider alerts remain.
+
+Both proxy and database use restart: unless-stopped. This fixes IP-address drift;
+it does not guarantee uninterrupted queries during arbitrary database/host failures.
+No whole-VPS reboot was performed, no host cron added, no shared network recreated,
+and no standalone-ready marker fabricated. Full backup/restore sign-off remains
+separate. Read docs/READER_BRIDGE.md for architecture, health checks and restore.
+Private evidence/rollback: migration/reader-bridge-permanent-20261120/.
+
+--- Earlier observations retained ---
+
+LIVE READER-BRIDGE REPAIR — 2026-11-20T10:20:11.230922+00:00. Supersedes older fixed-IP statements below.
+
+The Tailscale endpoint 100.106.15.79 is this host (intentmax-server). Its host
+ClickHouse was healthy, but the inbound identity Distributed-table bridge still
+pointed at 172.30.88.2:9000. Following the November 17 22:35 UTC host/container
+restart, that address belongs to identity-pixel-capture; the healthy dedicated
+ClickHouse is currently 172.30.88.5. Runtime Docker IPAMConfig is null (dynamic).
+The host query log recorded 15,925 failures mentioning the old address between
+November 17 22:36:01 and November 20 10:19:02 UTC, including diagnostic queries.
+These are query failures, not a count of lost events or unique visitors.
+
+Repaired only the host field in secrets/host-reader-bridge.xml and the installed
+/etc/clickhouse-server/config.d/identity-pixel-compat.xml to 172.30.88.5, then ran
+SYSTEM RELOAD CONFIG on host ClickHouse. No container/database was restarted,
+no reader checkpoint changed, and no shared tables/accounts/grants were removed.
+Host compatibility reads for identity_results_v1, identity_changes_v1 and
+identity_change_commits_v1 all passed afterward; cluster connection errors were
+zero. Capture/replay/resolution remained healthy, with no pending replay ranges
+and zero errors in the latest resolver window. Provider yield/error alerts remain.
+By 10:20:27 UTC, the host query log showed 162 completed external identity
+reads after repair, with no external query exceptions in the checked interval.
+A local broad freshness diagnostic hit the existing 10-million-row read limit;
+that was not a connection failure and no limit was changed. Complete downstream
+application backlog recovery is not yet verified.
+
+compose.yaml now declares 172.30.88.5 for future controlled reconciliation.
+IMPORTANT: this file change does NOT pin the currently running Docker endpoint.
+A future controlled network/container reconciliation is still needed to install
+that static reservation; another daemon restart may otherwise move the address.
+Before restarting/recreating anything, verify actual Docker addresses, preserve
+checkpoints/outbox and backups, and keep the bridge synchronized. Do not broadly
+recreate this stack. Private rollback copies and repair evidence are under
+migration/reader-bridge-repair-20261120/. No standalone readiness marker was made.
+
+--- Earlier observations retained ---
+
 LIVE VERIFIED BOT-PROTECTION UPDATE — 2026-11-11T10:54:52.395420+00:00. Supersedes older image/health observations below.
 
 Capture, sole worker and new hourly bot-guard are LIVE on

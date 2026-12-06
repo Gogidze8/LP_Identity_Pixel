@@ -43,19 +43,29 @@ for(const row of rows)console.log(JSON.stringify(row));
       res.setHeader('Content-Type', 'application/x-ndjson');
       if (sql.includes('AS source_pixel_id')) {
         if (failStream) { res.end(JSON.stringify(candidates[0]) + '\nCode: fixture truncated source\n'); return; }
-        res.end(candidates.map(JSON.stringify).join('\n') + '\n');
+        let selected=candidates;
+        if(sql.includes(' AS candidate_key')) {
+          selected=candidates.map(row=>({...row,candidate_key:createHash('sha256').update(['rktad',row.source_pixel_id,row.pppid,row.input_hash_type,row.input_hash].join('\0')).digest('hex')})).sort((a,b)=>a.candidate_key.localeCompare(b.candidate_key));
+          const after=sql.match(/WHERE candidate_key > '([0-9a-f]{64})'/)?.[1];
+          if(after) selected=selected.filter(row=>row.candidate_key>after);
+          const limit=Number(sql.match(/LIMIT (\d+)/)?.[1]||selected.length);selected=selected.slice(0,limit);
+        }
+        res.end(selected.map(JSON.stringify).join('\n') + '\n');
       } else res.end('');
     });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const env = { ...process.env, IDENTITY_SOURCE_CH_URL: `http://127.0.0.1:${server.address().port}`, IDENTITY_SOURCE_CH_PASSWORD: 'fixture-only',
     IDENTITY_HOST_CH_BIN: executable, IDENTITY_HEALTH_FILE: health, IDENTITY_BATCH_SIZE: '1', FIXTURE_DATABASE: stateFile };
-  const run = (args = [], extra = {}) => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [new URL('../src/identity-enrich.mjs', import.meta.url).pathname, '--checkpoint', checkpoint, ...args], { env: { ...env, ...extra } });
+  const execute = (args = [], extra = {}) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [new URL('../src/identity-enrich.mjs', import.meta.url).pathname, ...args], { env: { ...env, ...extra } });
     let stdout = '', stderr = '';child.stdout.on('data', data => stdout += data);child.stderr.on('data', data => stderr += data);child.on('error', reject);
     child.on('close', code => resolve({ code, stdout, stderr }));
   });
-  try { await fn({ run, checkpoint, health, stateFile, initialCheckpoint, failStream: value => { failStream = value; } }); }
+  const run=(args=[],extra={})=>execute(['--checkpoint',checkpoint,...args],extra);
+  const backfill=path.join(directory,'backfill.json');
+  const runBackfill=(extra={})=>execute(['--backfill','--backfill-state',backfill,'--backfill-cycle','fixture','--backfill-start','2026-01-01T00:00:00Z','--backfill-end','2026-01-02T00:00:00Z','--page-size','1','--max-seconds','1'],extra);
+  try { await fn({ run, runBackfill, backfill, checkpoint, health, stateFile, initialCheckpoint, failStream: value => { failStream = value; } }); }
   finally { await new Promise(resolve => server.close(resolve));await rm(directory, { recursive: true, force: true }); }
 }
 
@@ -97,4 +107,17 @@ test('optional health-state failure cannot pause successful resolution or checkp
   const result = await run();assert.equal(result.code, 0, result.stderr);assert.match(result.stderr, /health state unavailable/);
   assert.equal(JSON.parse(await readFile(stateFile)).rows.length, 2);
   assert.notEqual(JSON.parse(await readFile(checkpoint)).completed_until, initialCheckpoint.completed_until);
+}));
+
+
+test('backfill CLI resumes lost acknowledgement and leaves incremental checkpoint unchanged', () => fixture(async ({ runBackfill, backfill, checkpoint, stateFile, initialCheckpoint }) => {
+  const failed=await runBackfill({FIXTURE_ACK_FAIL:'1'});assert.notEqual(failed.code,0);
+  let progress=JSON.parse(await readFile(backfill));assert.equal(progress.pages,0);assert.equal(progress.cursor,'');
+  for(let i=0;i<8 && progress.status!=='complete';i++) {
+    const result=await runBackfill();assert.equal(result.code,0,result.stderr);
+    progress=JSON.parse(await readFile(backfill));
+  }
+  assert.equal(progress.status,'complete');assert.equal(progress.totals.seen,2);
+  const database=JSON.parse(await readFile(stateFile));assert.equal(database.rows.length,2);assert.equal(database.inserts,2);
+  assert.deepEqual(JSON.parse(await readFile(checkpoint)),initialCheckpoint);
 }));

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Identity-owned native database, raw JSONL, and operational B2 backups.
 
-Secrets never appear in command arguments or logs. No automatic deletion of
-remote backups or original data. Completion markers are uploaded last.
+Secrets never appear in command arguments or logs. Remote backups and completed
+native bases are preserved. Guarded local retention requires verification.
+Completion markers are uploaded last.
 """
 from pathlib import Path
-import argparse, datetime, fcntl, gzip, hashlib, json, os, signal, tarfile, threading, urllib.request, uuid
+import argparse, datetime, fcntl, gzip, hashlib, json, os, re, shutil, signal, tarfile, threading, time, urllib.request, uuid
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from b2sdk.v3 import B2Api, InMemoryAccountInfo, EncryptionSetting, EncryptionMode, EncryptionAlgorithm
 
 ROOT=Path('/project'); WORK=Path('/backup-state'); NATIVE=Path('/native-backups')
@@ -22,9 +25,19 @@ def atomic(path,value):
     try:os.fsync(fd)
     finally:os.close(fd)
 
+def atomic_observation(path,value):
+    """Private atomic monitoring snapshot, never durable recovery/completion state."""
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    temp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    try:
+        with os.fdopen(fd,'w') as f:json.dump(value,f)
+        temp.replace(path)
+    finally:temp.unlink(missing_ok=True)
+
 def publish(**values):
     with LOCK:
-        STATE.update(values);STATE['heartbeat']=utc();atomic(WORK/'health.json',STATE)
+        STATE.update(values);STATE['heartbeat']=utc();atomic_observation(WORK/'health.json',STATE)
 
 def ch(sql,query_id=None):
     request=urllib.request.Request(os.environ.get('BACKUP_CH_URL','http://clickhouse:8123')+'/?wait_end_of_query=1'+('&query_id='+query_id if query_id else ''),data=sql.encode(),headers={'X-ClickHouse-User':os.environ['BACKUP_CH_USER'],'X-ClickHouse-Key':os.environ['BACKUP_CH_PASSWORD']})
@@ -32,16 +45,77 @@ def ch(sql,query_id=None):
         return response.read().decode()
 
 def b2():
-    api=B2Api(InMemoryAccountInfo());api.authorize_account(application_key_id=os.environ['B2_APPLICATION_KEY_ID'],application_key=os.environ['B2_APPLICATION_KEY'])
+    api=B2Api(InMemoryAccountInfo(),max_upload_workers=upload_workers());api.authorize_account(application_key_id=os.environ['B2_APPLICATION_KEY_ID'],application_key=os.environ['B2_APPLICATION_KEY'])
     return api.get_bucket_by_name(os.environ['B2_BUCKET'])
+
+def upload_workers():return max(1,min(16,int(os.environ.get('BACKUP_UPLOAD_WORKERS','8'))))
+
+def progress_checkpoint_limits():
+    batch=int(os.environ.get('BACKUP_PROGRESS_BATCH_FILES','256'))
+    interval=float(os.environ.get('BACKUP_PROGRESS_INTERVAL_SECONDS','30'))
+    if not 1<=batch<=4096:raise ValueError('BACKUP_PROGRESS_BATCH_FILES must be between 1 and 4096')
+    if not 1<=interval<=300:raise ValueError('BACKUP_PROGRESS_INTERVAL_SECONDS must be between 1 and 300')
+    return batch,interval
 
 def upload(bucket,file,key):
     with file.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
     size=file.stat().st_size
-    bucket.upload_local_file(local_file=str(file),file_name=key,file_info={'sha256':digest},encryption=ENCRYPTION)
-    remote=bucket.get_file_info_by_name(key)
-    if remote.size!=size or remote.file_info.get('sha256')!=digest:raise RuntimeError('Remote size/hash metadata mismatch')
+    # The pinned SDK validates B2 upload checksums (including multipart parts).
+    # Its returned FileVersion is the server acknowledgement, so a second HEAD
+    # for every tiny data file adds latency without another content check.
+    remote=bucket.upload_local_file(local_file=str(file),file_name=key,file_info={'sha256':digest},encryption=ENCRYPTION)
+    if remote.file_name!=key or remote.size!=size or remote.file_info.get('sha256')!=digest:
+        raise RuntimeError('Remote size/hash metadata mismatch')
+    if file.name=='.backup' or key.endswith('/manifest.json'):
+        remote=bucket.get_file_info_by_name(key)
+        if remote.size!=size or remote.file_info.get('sha256')!=digest:raise RuntimeError('Remote publication verification mismatch')
     return {'key':key,'bytes':size,'sha256':digest}
+
+def upload_native_files(bucket,files,job,active_file):
+    """Bound both in-flight files and SDK multipart workers; only main thread commits.
+
+    A crash may repeat a checkpoint batch plus bounded in-flight completions.
+    Re-uploading immutable objects is safe; no completion manifest exists until
+    every file is acknowledged and the final upload map is durably committed.
+    """
+    batch_files,interval_seconds=progress_checkpoint_limits()
+    remaining=iter(f for f in files if str(f.relative_to(NATIVE/job['name'])) not in job['uploaded'])
+    started=time.monotonic();initial_bytes=sum(v['bytes'] for v in job['uploaded'].values())
+    completed_bytes=initial_bytes;dirty=0;last_commit=started
+    def commit():
+        nonlocal dirty,last_commit
+        atomic(active_file,job);dirty=0
+        publish(database={'name':job['name'],'phase':'upload','files_complete':len(job['uploaded']),
+            'files_total':len(files)+1,'bytes_complete':completed_bytes,'upload_workers':upload_workers(),
+            'session_bytes_per_second':round((completed_bytes-initial_bytes)/max(1,time.monotonic()-started))})
+        last_commit=time.monotonic()
+    failure=None
+    with ThreadPoolExecutor(max_workers=upload_workers()) as pool:
+        pending={}
+        def fill():
+            while not STOP.is_set() and failure is None and len(pending)<upload_workers():
+                file=next(remaining,None)
+                if file is None:break
+                relative=str(file.relative_to(NATIVE/job['name']))
+                pending[pool.submit(upload,bucket,file,'identity/database/'+job['name']+'/'+relative)]=relative
+        fill()
+        try:
+            while pending:
+                done,_=wait(pending,timeout=1,return_when=FIRST_COMPLETED)
+                for future in done:
+                    relative=pending.pop(future)
+                    try:
+                        result=future.result();job['uploaded'][relative]=result
+                        completed_bytes+=result['bytes'];dirty+=1
+                    except Exception as error:failure=error
+                # Keep at most upload_workers futures queued, but let network
+                # work overlap the main thread's durable progress commit.
+                fill()
+                if dirty and (dirty>=batch_files or time.monotonic()-last_commit>=interval_seconds):commit()
+        finally:
+            if dirty:commit()
+    if failure is not None:raise failure
+    return not STOP.is_set()
 
 def operational(bucket):
     ident=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -171,19 +245,21 @@ def database(bucket):
             if status['status']=='BACKUP_CREATED':break
             if STOP.wait(10):return
     if not job.get('snapshot_verified'):raise RuntimeError('Snapshot consistency not verified; no upload permitted')
-    files=sorted(p for p in (NATIVE/name).rglob('*') if p.is_file() and p.name!='.backup')
-    files.append(NATIVE/name/'.backup')
-    for file in files:
-        if STOP.is_set():return
-        relative=str(file.relative_to(NATIVE/name))
-        if relative in job['uploaded']:continue
-        result=upload(bucket,file,'identity/database/'+name+'/'+relative)
-        job['uploaded'][relative]=result;atomic(active_file,job)
-        publish(database={'name':name,'phase':'upload','files_complete':len(job['uploaded']),'files_total':len(files),'bytes_complete':sum(r['bytes'] for r in job['uploaded'].values())})
+    # Start large immutable files first so their hashing/multipart transfer can
+    # overlap the small-file queue instead of becoming a long serial tail.
+    files=sorted((p for p in (NATIVE/name).rglob('*') if p.is_file() and p.name!='.backup'),
+        key=lambda p:(-p.stat().st_size,str(p)))
+    if not upload_native_files(bucket,files,job,active_file):return
+    # Native metadata and then the completion manifest are always published last.
+    metadata=NATIVE/name/'.backup'
+    if '.backup' not in job['uploaded']:
+        job['uploaded']['.backup']=upload(bucket,metadata,'identity/database/'+name+'/.backup');atomic(active_file,job)
+    if STOP.is_set():return
+    files.append(metadata)
     manifest=WORK/(name+'-manifest.json')
     atomic(manifest,{**job,'completed_at':utc(),'note':'Restore full base chain before incremental; use the embedded older progress checkpoint.'})
     result=upload(bucket,manifest,'identity/database/'+name+'/manifest.json')
-    result.update(name=name,base=job['base'],completed_at=utc(),files=len(files),status='complete')
+    result.update(name=name,base=job['base'],started_at=job['started_at'],completed_at=utc(),files=len(files),status='complete')
     atomic(WORK/'database-success.json',result);active_file.unlink();publish(database=result)
     print(json.dumps({'event':'database_backup_complete',**result}),flush=True)
 
@@ -191,36 +267,154 @@ def health():
     try:
         state=json.loads((WORK/'health.json').read_text());now=datetime.datetime.now(datetime.timezone.utc)
         fresh=lambda value,seconds:(now-datetime.datetime.fromisoformat(value)).total_seconds()<seconds
-        return fresh(state['heartbeat'],90) and fresh(state['operational']['completed_at'],26*3600) and not state.get('failed')
+        database=json.loads((WORK/'database-success.json').read_text())
+        started=database.get('started_at') or datetime.datetime.strptime(database['name'],'%Y%m%dT%H%M%SZ').replace(tzinfo=datetime.timezone.utc).isoformat()
+        max_age=int(os.environ.get('BACKUP_MAX_AGE_HOURS','36'))*3600
+        return (fresh(state['heartbeat'],90) and fresh(state['operational']['completed_at'],26*3600)
+            and fresh(database['completed_at'],max_age) and fresh(started,max_age)
+            and not state.get('failed'))
     except Exception:return False
+
+def retention(bucket,apply=False):
+    """Only owned, rotated raw logs and terminal failed native snapshots qualify.
+
+    Never delete a completed native snapshot or remote object. A raw log must have
+    an exact replay acknowledgement, matching local SHA256, and verified B2 copy.
+    """
+    days=max(7,int(os.environ.get('BACKUP_RAW_RETENTION_DAYS','7')))
+    cutoff=time.time()-days*86400
+    manifest=json.loads((WORK/'raw-manifest.json').read_text())
+    checkpoint=json.loads((ROOT/'logs/ingest-checkpoint.json').read_text())
+    if checkpoint.get('version')!=1:raise RuntimeError('Unknown replay checkpoint; cleanup refused')
+    report={'at':utc(),'apply':apply,'raw_retention_days':days,'raw_files':0,'raw_bytes':0,
+        'failed_snapshots':0,'failed_snapshot_bytes':0,'job_logs_rotated':0,'job_logs_removed':0}
+    journal=WORK/'retention-audit.jsonl'
+    def record(action,path,size):
+        with journal.open('a') as f:
+            f.write(json.dumps({'at':utc(),'action':action,'name':path.name,'bytes':size})+'\n');f.flush();os.fsync(f.fileno())
+    logs=sorted((ROOT/'logs').glob('requests-*.jsonl'),key=lambda p:p.stat().st_mtime)
+    candidates=[]
+    for source in logs[:-1]:
+        if source.is_symlink():continue
+        info=source.stat();entry=checkpoint['files'].get('/app/logs/'+source.name,{})
+        remote=manifest.get(f'{source.name}/{info.st_size}',{})
+        if (info.st_mtime>=cutoff or entry.get('offset')!=info.st_size or entry.get('ino')!=info.st_ino
+            or entry.get('dev')!=info.st_dev or entry.get('pending')!=[] or remote.get('raw_bytes')!=info.st_size
+            or remote.get('key')!=f'identity/raw/{source.name}/{info.st_size}.gz'):continue
+        candidates.append((source,info,remote))
+    def fingerprint(info):return (info.st_ino,info.st_dev,info.st_size,info.st_mtime_ns)
+    def verify_raw(candidate):
+        if STOP.is_set():return None
+        source,info,remote=candidate
+        acknowledged=bucket.get_file_info_by_name(remote['key'])
+        if acknowledged.size!=remote['bytes'] or acknowledged.file_info.get('sha256')!=remote['sha256']:
+            raise RuntimeError('Raw remote verification failed; cleanup refused')
+        with source.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
+        if digest!=remote['raw_sha256']:raise RuntimeError('Raw local checksum changed; cleanup refused')
+        if fingerprint(info)!=fingerprint(source.stat()):raise RuntimeError('Raw file changed during cleanup')
+        return candidate
+    def remove_batch(batch):
+        # Durable verified intents precede unlink; a crash can leave extra local
+        # copies, never an unverified deletion. Batch fsync avoids per-file stalls.
+        with journal.open('a') as f:
+            for source,info,_ in batch:
+                f.write(json.dumps({'at':utc(),'action':'remove_verified_raw','name':source.name,'bytes':info.st_size})+'\n')
+            f.flush();os.fsync(f.fileno())
+        for source,info,_ in batch:
+            if fingerprint(info)!=fingerprint(source.stat()):raise RuntimeError('Raw file changed before deletion')
+            source.unlink();report['raw_files']+=1;report['raw_bytes']+=info.st_size
+        publish(retention={**report,'phase':'raw_cleanup'})
+    if apply:
+        batch=[]
+        with ThreadPoolExecutor(max_workers=upload_workers()) as pool:
+            for verified in pool.map(verify_raw,candidates):
+                if verified is not None:batch.append(verified)
+                if len(batch)>=32:remove_batch(batch);batch=[]
+            if batch:remove_batch(batch)
+    else:
+        report['raw_files']=len(candidates);report['raw_bytes']=sum(info.st_size for _,info,_ in candidates)
+    # Protect completed manifests, active jobs and every native base reference.
+    protected=set()
+    for path in WORK.glob('*manifest.json'):
+        value=json.loads(path.read_text())
+        if isinstance(value,dict):protected.update(x for x in [value.get('name'),value.get('base')] if x)
+    for path in [WORK/'database-active.json',WORK/'database-success.json']:
+        if path.exists():
+            value=json.loads(path.read_text());protected.update(x for x in [value.get('name'),value.get('base')] if x)
+    for path in NATIVE.glob('*/.backup'):
+        root=ET.parse(path).getroot();base=root.findtext('base_backup','')
+        if base:
+            match=re.fullmatch(r"File\('/var/lib/clickhouse/backups/(\d{8}T\d{6}Z)'\)",base)
+            if not match:raise RuntimeError('Unknown native base reference; cleanup refused')
+            protected.add(match.group(1))
+    for path in WORK.glob('database-failure-*.json'):
+        failure=json.loads(path.read_text());job=failure['job'];name=job['name']
+        if (name in protected or not re.fullmatch(r'\d{8}T\d{6}Z',name)
+            or failure['status']['status'] not in ['BACKUP_FAILED','BACKUP_CANCELLED']
+            or datetime.datetime.fromisoformat(failure['at']).timestamp()>=cutoff):continue
+        folder=NATIVE/name
+        if not folder.is_dir() or folder.is_symlink():continue
+        size=sum(p.stat().st_size for p in folder.rglob('*') if p.is_file())
+        if apply:record('remove_terminal_failed_snapshot',folder,size);shutil.rmtree(folder)
+        report['failed_snapshots']+=1;report['failed_snapshot_bytes']+=size
+    # The worker opens each append independently; rename does not truncate writes.
+    # Keep rotated logs for 30 days. Raw journals/DLQs/checkpoints are never matched.
+    for name in ['ingest','identity-enrich','identity-backfill','identity-health','leg-health','identification-report']:
+        path=ROOT/'logs'/(name+'.log')
+        if path.is_file() and not path.is_symlink() and path.stat().st_size>=64*1024**2:
+            if apply:path.rename(path.with_name(path.name+'.rotated-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')))
+            report['job_logs_rotated']+=1
+        for path in (ROOT/'logs').glob(name+'.log.rotated-*'):
+            if not path.is_symlink() and path.stat().st_mtime<time.time()-30*86400:
+                if apply:record('remove_old_job_log',path,path.stat().st_size);path.unlink()
+                report['job_logs_removed']+=1
+    atomic(WORK/'retention-last.json',report);publish(retention=report)
+    return report
+
+def database_due(now=None):
+    if (WORK/'database-active.json').exists():return True
+    try:
+        previous=json.loads((WORK/'database-success.json').read_text())
+        started=previous.get('started_at')
+        if not started:started=datetime.datetime.strptime(previous['name'],'%Y%m%dT%H%M%SZ').replace(tzinfo=datetime.timezone.utc).isoformat()
+        return (now or time.time())-datetime.datetime.fromisoformat(started).timestamp()>=86400
+    except (OSError,ValueError,KeyError):return True
 
 def run(mode):
     os.umask(0o077);WORK.mkdir(mode=0o700,parents=True,exist_ok=True)
     if mode=='health':raise SystemExit(0 if health() else 1)
     # One writer owns manifests and native backup lineage, including manual runs.
-    writer=(WORK/'writer.lock').open('a')
-    try:fcntl.flock(writer,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    except BlockingIOError:raise SystemExit('Another backup writer is active')
-    try:STATE.update(json.loads((WORK/'health.json').read_text()))
-    except (FileNotFoundError,ValueError):pass
-    def beat():
-        while not STOP.wait(15):publish()
-    threading.Thread(target=beat,daemon=True).start()
-    for sig in [signal.SIGINT,signal.SIGTERM]:signal.signal(sig,lambda *_:STOP.set())
-    while not STOP.is_set():
-        try:
-            publish(failed=False,error_type=None,started_at=utc());bucket=b2()
-            if mode in ['once','daemon','operational']:operational(bucket)
-            if mode in ['once','daemon','raw']:raw_logs(bucket)
-            if mode in ['once','daemon','database']:database(bucket)
-        except Exception as error:
-            publish(failed=True,error_type=type(error).__name__)
-            print(json.dumps({'event':'backup_failed','error_type':type(error).__name__}),flush=True)
-            if mode!='daemon':raise SystemExit(1)
-        if mode!='daemon':return
-        # Daily cadence, with retry after failures. A large initial database
-        # upload remains resumable via database-active.json across restarts.
-        if STOP.wait(300 if STATE.get('failed') else 86400):return
+    with (WORK/'writer.lock').open('a') as writer:
+        try:fcntl.flock(writer,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise SystemExit('Another backup writer is active')
+        try:STATE.update(json.loads((WORK/'health.json').read_text()))
+        except (FileNotFoundError,ValueError):pass
+        def beat():
+            while not STOP.wait(15):publish()
+        threading.Thread(target=beat,daemon=True).start()
+        for sig in [signal.SIGINT,signal.SIGTERM]:signal.signal(sig,lambda *_:STOP.set())
+        while not STOP.is_set():
+            try:
+                publish(failed=False,error_type=None,started_at=utc());bucket=b2()
+                resuming=(WORK/'database-active.json').exists()
+                def recent(part):
+                    try:return time.time()-datetime.datetime.fromisoformat(STATE[part]['completed_at']).timestamp()<3600
+                    except (KeyError,ValueError,TypeError):return False
+                if mode in ['once','operational'] or (mode=='daemon' and not (resuming and recent('operational'))):operational(bucket)
+                if mode in ['once','raw'] or (mode=='daemon' and not (resuming and recent('raw'))):raw_logs(bucket)
+                if mode in ['retention','retention-apply']:print(json.dumps(retention(bucket,apply=mode=='retention-apply')),flush=True)
+                if mode in ['once','database'] or (mode=='daemon' and database_due()):database(bucket)
+                # Cleanup must not stand in front of fresh/resumable backups. Even
+                # if an old object's verification fails, the next due DB job runs.
+                if mode=='daemon' and os.environ.get('BACKUP_RETENTION_ENABLED')=='1':retention(bucket,apply=True)
+            except Exception as error:
+                publish(failed=True,error_type=type(error).__name__)
+                print(json.dumps({'event':'backup_failed','error_type':type(error).__name__}),flush=True)
+                if mode!='daemon':raise SystemExit(1)
+            if mode!='daemon':return
+            # Wake hourly for operational/raw coverage and cleanup. Database cadence
+            # is measured from snapshot START, not completion; active uploads resume.
+            if STOP.wait(300 if STATE.get('failed') else 3600):return
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['daemon','once','operational','raw','database','health']);run(parser.parse_args().mode)
+    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['daemon','once','operational','raw','database','health','retention','retention-apply']);run(parser.parse_args().mode)

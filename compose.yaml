@@ -14,8 +14,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 180s
-    mem_limit: 72g
-    cpus: 8
+    mem_limit: 128g
+    cpus: 16
     pids_limit: 2048
     ulimits:
       nofile: {soft: 262144, hard: 262144}
@@ -33,7 +33,34 @@ services:
       start_period: 90s
     networks:
       identity_private:
-        ipv4_address: 172.30.88.2
+        ipv4_address: 172.30.88.5
+  reader-bridge:
+    logging: *logging
+    image: haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb
+    container_name: identity-pixel-reader-bridge
+    user: "1000:1000"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+    volumes:
+      - ./deploy/reader-bridge.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m,uid=1000,gid=1000"]
+    # Inbound compatibility only. Native ClickHouse remains on its internal network.
+    ports: ["127.0.0.1:19000:9000"]
+    networks: [identity_private, identity_egress]
+    depends_on:
+      clickhouse: {condition: service_healthy}
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8404/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
   db-init:
     logging: *logging
     image: clickhouse/clickhouse-server:26.1.2.11-alpine@sha256:64e514bb46b4e43341f4ac615202e4a5e66694bc180930f43d507a55d75d4848
@@ -95,16 +122,17 @@ services:
       timeout: 5s
       retries: 3
     mem_limit: 256m
-    pids_limit: 128
+    # Leave room for the Go readiness process beside the long-running tunnel.
+    pids_limit: 256
   backup:
     logging: *logging
-    image: identity-pixel/backup:1.1.0-cutover3
+    image: identity-pixel/backup:1.2.5-progress-throughput
     build:
       context: .
       dockerfile: Dockerfile.backup
       args:
-        APP_VERSION: "1.1.0-cutover3"
-        SOURCE_REVISION: "69dcf2b5557efb241cf9effdc0e745addeb53425"
+        APP_VERSION: "1.2.5-progress-throughput"
+        SOURCE_REVISION: "working-tree-20261206-backup-progress"
     container_name: identity-pixel-backup
     user: "1000:1000"
     init: true
@@ -114,6 +142,13 @@ services:
     security_opt: [no-new-privileges:true]
     stop_grace_period: 180s
     env_file: [./secrets/b2.env, ./secrets/backup.env]
+    environment:
+      BACKUP_UPLOAD_WORKERS: "16"
+      BACKUP_PROGRESS_BATCH_FILES: "256"
+      BACKUP_PROGRESS_INTERVAL_SECONDS: "30"
+      BACKUP_RETENTION_ENABLED: "1"
+      BACKUP_RAW_RETENTION_DAYS: "7"
+      BACKUP_MAX_AGE_HOURS: "36"
     volumes:
       - ./src:/project/src:ro
       - ./scripts:/project/scripts:ro
@@ -121,7 +156,7 @@ services:
       - ./test:/project/test:ro
       - ./docs:/project/docs:ro
       - ./state:/project/state:ro
-      - ./logs:/project/logs:ro
+      - ./logs:/project/logs
       - ./AGENTS.md:/project/AGENTS.md:ro
       - ./DEPLOYMENT.txt:/project/DEPLOYMENT.txt:ro
       - ./README.md:/project/README.md:ro
@@ -144,13 +179,13 @@ services:
       - ./secrets/b2.env:/project/secrets/b2.env:ro
       - ./secrets/backup.env:/project/secrets/backup.env:ro
       - ./state/backup:/backup-state
-      - ./data/clickhouse/backups:/native-backups:ro
+      - ./data/clickhouse/backups:/native-backups
     tmpfs: ["/tmp:rw,noexec,nosuid,size=128m"]
     networks: [identity_private, identity_egress]
     depends_on:
       clickhouse: {condition: service_healthy}
-    mem_limit: 2g
-    cpus: 2
+    mem_limit: 4g
+    cpus: 8
     pids_limit: 128
     healthcheck:
       test: [CMD, python3, /app/backup.py, health]
@@ -215,7 +250,7 @@ services:
       start_period: 90s
     logging: *logging
   worker:
-    image: identity-pixel/app:1.1.0-botguard2
+    image: identity-pixel/app:1.2.3-efficient-schedule
     container_name: identity-pixel-worker
     command: [node, scripts/worker.mjs]
     init: true
@@ -228,6 +263,15 @@ services:
     env_file: ./secrets/worker.env
     environment:
       IDENTITY_REQUIRE_READY: "1"
+      IDENTITY_REFERENCE_REVISION: "f602d2ea17181bd4a0209449f017d1e0704d3c423a52907f6140fa6661834afd"
+      IDENTITY_EXTRA_MD5_BRIDGE_TABLE: pixel.identity_verified_md5_lookup_v1
+      IDENTITY_HOST_CH_URL: "http://clickhouse:8123/?max_query_size=4194304&max_threads=4&max_memory_usage=17179869184&max_block_size=8192&buffer_size=67108864"
+      IDENTITY_SOURCE_CH_URL: "http://clickhouse:8123/?max_query_size=4194304"
+      IDENTITY_BATCH_SIZE: "10000"
+      IDENTITY_BACKFILL_PAGE_SIZE: "10000"
+      IDENTITY_BACKFILL_REQUEST: verified-lookups-20261206
+      IDENTITY_BACKFILL_REQUEST_SOURCE: results
+      IDENTITY_BACKFILL_REQUEST_HASH_TABLE: pixel.identity_lookup_recovery_20261206
     volumes:
       - ./logs:/app/logs
       - ./state:/app/state

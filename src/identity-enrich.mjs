@@ -2,7 +2,8 @@ import { humanEventSQL } from './bot-policy.mjs';
 import { spawn } from 'node:child_process';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { atomicState, runCheckpointed, utcTime } from './identity-checkpoint.mjs';
+import { runBackfill } from './identity-backfill.mjs';
+import { atomicObservation, runCheckpointed, utcTime } from './identity-checkpoint.mjs';
 import { changedResults, createFeedPublisher, publicationTime, resolutionRevision } from './identity-change-feed.mjs';
 import {
   authoritativeProfilePid,
@@ -46,6 +47,12 @@ export function readConfig(env = process.env) {
     hostPassword: env.IDENTITY_HOST_CH_PASSWORD || '',
     resultTable: validateQualifiedName(env.IDENTITY_RESULT_TABLE || 'pixel.identity_results_v1'),
     registryTable: validateQualifiedName(env.IDENTITY_REGISTRY_TABLE || 'pixel.identity_hem_email_sources_v1'),
+    extraMd5BridgeTable: env.IDENTITY_EXTRA_MD5_BRIDGE_TABLE
+      ? validateQualifiedName(env.IDENTITY_EXTRA_MD5_BRIDGE_TABLE) : '',
+    backfillGraphMissTable: env.IDENTITY_BACKFILL_GRAPH_MISS_TABLE
+      ? validateQualifiedName(env.IDENTITY_BACKFILL_GRAPH_MISS_TABLE) : '',
+    backfillRequestHashTable: env.IDENTITY_BACKFILL_REQUEST_HASH_TABLE
+      ? validateQualifiedName(env.IDENTITY_BACKFILL_REQUEST_HASH_TABLE) : '',
     tenantTable: validateQualifiedName(env.IDENTITY_TENANT_TABLE || 'pixel.identity_pixel_tenants_v1'),
     batchSize,
     notFoundRetryHours: positiveInteger(env.IDENTITY_NOT_FOUND_RETRY_HOURS || '24', 'IDENTITY_NOT_FOUND_RETRY_HOURS'),
@@ -64,6 +71,15 @@ export function parseArguments(argv) {
     else if (arg === '--since-minutes') options.sinceMinutes = positiveInteger(argv[++index], '--since-minutes');
     else if (arg === '--limit') options.limit = positiveInteger(argv[++index], '--limit');
     else if (arg === '--refresh') options.refresh = true;
+    else if (arg === '--refresh-unmatched') options.refreshUnmatched = true;
+    else if (arg === '--backfill-state') { options.backfillState = argv[++index]; if (!options.backfillState) throw new Error('missing --backfill-state path'); }
+    else if (arg === '--backfill-cycle') { options.backfillCycle = argv[++index]; if (!options.backfillCycle || options.backfillCycle.length > 200) throw new Error('invalid --backfill-cycle'); }
+    else if (arg === '--backfill-source') { options.backfillSource = argv[++index]; if (!['observations','results'].includes(options.backfillSource)) throw new Error('invalid --backfill-source'); }
+    else if (arg === '--backfill-hash-table') options.backfillHashTable = validateQualifiedName(argv[++index]);
+    else if (arg === '--backfill-start') options.backfillStart = utcTime(argv[++index], '--backfill-start');
+    else if (arg === '--backfill-end') options.backfillEnd = utcTime(argv[++index], '--backfill-end');
+    else if (arg === '--max-seconds') options.maxSeconds = positiveInteger(argv[++index], '--max-seconds');
+    else if (arg === '--page-size') { options.pageSize = positiveInteger(argv[++index], '--page-size'); if (options.pageSize > 10000) throw new Error('--page-size must be at most 10000'); }
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--checkpoint') { options.checkpoint = argv[++index]; if (!options.checkpoint) throw new Error('missing --checkpoint path'); }
     else if (arg === '--start') options.start = utcTime(argv[++index], '--start');
@@ -74,7 +90,11 @@ export function parseArguments(argv) {
   if (Boolean(options.start) !== Boolean(options.end)) throw new Error('--start and --end must be provided together');
   if (options.start && Date.parse(options.start) >= Date.parse(options.end)) throw new Error('--start must precede --end');
   if (options.start && options.backfill) throw new Error('--backfill cannot be combined with explicit times');
-  if (options.checkpoint && (options.backfill || options.start || options.limit || options.dryRun || options.refresh)) throw new Error('--checkpoint requires an unlimited normal incremental run');
+  if (options.checkpoint && (options.backfill || options.start || options.limit || options.dryRun || options.refresh || options.refreshUnmatched)) throw new Error('--checkpoint requires an unlimited normal incremental run');
+  if (!options.backfill && ['backfillState','backfillCycle','backfillSource','backfillHashTable','backfillStart','backfillEnd','maxSeconds','pageSize'].some(key => options[key] !== undefined)) throw new Error('Backfill options require --backfill');
+  if (options.backfill && (options.limit || options.dryRun)) throw new Error('Durable backfill does not allow --limit or --dry-run');
+  if (options.backfillHashTable && options.backfillSource !== 'results') throw new Error('--backfill-hash-table requires --backfill-source results');
+  if (options.backfillStart && options.backfillEnd && Date.parse(options.backfillStart) >= Date.parse(options.backfillEnd)) throw new Error('--backfill-start must precede --backfill-end');
   return options;
 }
 
@@ -82,7 +102,7 @@ function printHelp() {
   process.stdout.write(
     'Usage: node src/identity-enrich.mjs [--backfill] [--since-minutes N] [--start UTC --end UTC] [--checkpoint FILE] [--limit N] [--refresh] [--dry-run]\n'
     + 'Resolves rktad MD5/SHA-256 observations through the host-wide identity graph.\n'
-    + 'Default: overlapping 30-minute incremental window. --checkpoint resumes acknowledged bounded windows. --backfill scans all history.\n',
+    + 'Default: overlapping 30-minute incremental window. --checkpoint resumes acknowledged bounded windows. --backfill resumes bounded history pages (--backfill-state FILE, --backfill-cycle ID, --backfill-source observations|results, --max-seconds N, --page-size N). --refresh-unmatched retries misses and email-only results.\n',
   );
 }
 
@@ -162,6 +182,7 @@ export async function* sourceRows(query, config) {
       'X-ClickHouse-Key': config.sourcePassword,
     },
     body: query,
+    ...(config.sourceQueryTimeoutMs ? { signal: AbortSignal.timeout(config.sourceQueryTimeoutMs) } : {}),
   });
   yield* jsonLinesFromResponse(response);
 }
@@ -171,17 +192,39 @@ async function hostRows(query, config) {
   return text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
 
+async function* resultSourceRows(query, config) {
+  const text = await hostQuery(query, config);
+  for (const line of text.split('\n').filter(Boolean)) yield JSON.parse(line);
+}
+
 export function candidateSql(options) {
+  const cursor = options.backfillCursor;
+  if (cursor && !/^[0-9a-f]{64}$/.test(cursor)) throw new Error('Invalid backfill cursor');
+  if (options.backfillSource === 'results') {
+    const resultTable = validateQualifiedName(options.resultTable || 'pixel.identity_results_v1');
+    const hashTable = options.backfillHashTable ? validateQualifiedName(options.backfillHashTable) : '';
+    return `SELECT source_pixel_id, pppid, toString(input_hash_type) AS input_hash_type,
+      input_hash, observed_at, toJSONString(custom_params) AS custom_params, source_result_id AS candidate_key
+      FROM ${resultTable} FINAL
+      PREWHERE source='rktad' ${cursor ? `AND source_result_id > ${quoteString(cursor)}` : ''}
+      WHERE ifNull(${humanEventSQL()},1)
+        AND observed_at >= parseDateTime64BestEffort(${quoteString(utcTime(options.start))})
+        AND observed_at < parseDateTime64BestEffort(${quoteString(utcTime(options.end))})
+        ${options.refreshUnmatched ? "AND (status != 'success' OR ifNull(profile_pid_all,'')='')" : ''}
+        ${hashTable ? `AND (toString(input_hash_type),input_hash) IN (SELECT toString(hem_type),hem FROM ${hashTable})` : ''}
+      ORDER BY source, source_result_id LIMIT ${positiveInteger(options.limit, 'backfill page limit')}
+      SETTINGS max_threads=2,max_execution_time=60 FORMAT JSONEachRow`;
+  }
   const window = options.start
     ? `AND received_at >= parseDateTime64BestEffort(${quoteString(utcTime(options.start))}) AND received_at < parseDateTime64BestEffort(${quoteString(utcTime(options.end))})`
     : options.backfill ? '' : `AND received_at >= now() - INTERVAL ${options.sinceMinutes} MINUTE`;
   const limit = options.limit ? `LIMIT ${options.limit}` : '';
   return `
-SELECT *
+SELECT *${options.bufferCandidates ? ", lower(hex(SHA256(concat('rktad',char(0),lower(toString(source_pixel_id)),char(0),pppid,char(0),input_hash_type,char(0),input_hash)))) AS candidate_key" : ''}
 FROM
 (
     SELECT
-        pixel_id AS source_pixel_id,
+        ${options.bufferCandidates ? 'lower(pixel_id)' : 'pixel_id'} AS source_pixel_id,
         pppid,
         'sha256' AS input_hash_type,
         sha256 AS input_hash,
@@ -199,7 +242,7 @@ FROM
     UNION ALL
 
     SELECT
-        pixel_id AS source_pixel_id,
+        ${options.bufferCandidates ? 'lower(pixel_id)' : 'pixel_id'} AS source_pixel_id,
         pppid,
         'md5' AS input_hash_type,
         md5 AS input_hash,
@@ -214,8 +257,10 @@ FROM
       ${window}
     GROUP BY source_pixel_id, pppid, input_hash
 )
-ORDER BY observed_at, source_pixel_id, pppid, input_hash_type, input_hash
+${options.bufferCandidates && cursor ? `WHERE candidate_key > ${quoteString(cursor)}` : ''}
+ORDER BY ${options.bufferCandidates ? 'candidate_key' : 'observed_at, source_pixel_id, pppid, input_hash_type, input_hash'}
 ${limit}
+${options.bufferCandidates ? 'SETTINGS max_threads=2,max_execution_time=60' : ''}
 FORMAT JSONEachRow`;
 }
 
@@ -335,7 +380,7 @@ export async function getExisting(candidates, config, queryRows = hostRows) {
   // Both predicates select replacement keys, retaining all competing versions.
   // Check status/cache first; full decisions are hydrated only when necessary.
   const rows = await queryRows(`
-    SELECT source_result_id, status, observed_at, updated_at, result_version
+    SELECT source_result_id, status, profile_pid_all, observed_at, updated_at, result_version
     FROM ${config.resultTable} FINAL
     PREWHERE source = 'rktad'
       AND source_result_id IN (${candidates.map((candidate) => quoteString(candidate.sourceResultId)).join(',')})`, config);
@@ -361,7 +406,8 @@ export async function hydrateExistingDecisions(candidates, existing, config, que
   if (!ids.length) return;
   const rows = await queryRows(`SELECT source_result_id, status, observed_at, updated_at, result_version,
       source, source_pixel_id, pppid, canonical_sha256, profile_pid_all, loader_observed_at,
-      confidence, error_code, error_message, toJSONString(payload) AS payload_json
+      confidence, error_code, error_message, toJSONString(payload) AS payload_json,
+      toJSONString(custom_params) AS custom_params_json
     FROM ${config.resultTable} FINAL PREWHERE source='rktad'
       AND source_result_id IN (${ids.map(quoteString).join(',')})`, config);
   const full = new Map(rows.map(row => [row.source_result_id, row]));
@@ -376,18 +422,53 @@ export async function hydrateExistingDecisions(candidates, existing, config, que
   }
 }
 
-async function bridgeMd5(candidates, config) {
+export async function retainFirstObservation(candidates, existing, config, queryRows = hostRows) {
+  const timestamp = value => {
+    const text = String(value || '').replace(' ', 'T');
+    const time = Date.parse(text.endsWith('Z') || /[+-]\d\d:\d\d$/.test(text) ? text : text + 'Z');
+    if (!Number.isFinite(time)) throw new Error('Invalid existing observation timestamp');
+    return time;
+  };
+  const retained = candidates.filter(candidate => {
+    const previous = existing.get(candidate.sourceResultId);
+    return previous && timestamp(previous.observed_at) <= timestamp(candidate.observedAt);
+  });
+  const missing = retained.filter(candidate => existing.get(candidate.sourceResultId).custom_params_json === undefined);
+  if (missing.length) {
+    const rows = await queryRows(`SELECT source_result_id, result_version, toJSONString(custom_params) AS custom_params_json
+      FROM ${config.resultTable} FINAL PREWHERE source='rktad'
+      AND source_result_id IN (${missing.map(candidate => quoteString(candidate.sourceResultId)).join(',')})`, config);
+    const byId = new Map(rows.map(row => [row.source_result_id, row]));
+    for (const candidate of missing) {
+      const previous = existing.get(candidate.sourceResultId), row = byId.get(candidate.sourceResultId);
+      if (!row || String(row.result_version) !== String(previous.result_version) || typeof row.custom_params_json !== 'string') {
+        throw new Error('Existing observation changed while preserving metadata');
+      }
+      previous.custom_params_json = row.custom_params_json;
+    }
+  }
+  for (const candidate of retained) {
+    const previous = existing.get(candidate.sourceResultId);
+    candidate.observedAt = previous.observed_at;
+    candidate.customParams = parseCustomParams(previous.custom_params_json);
+  }
+}
+
+export async function bridgeMd5(candidates, config, queryRows = hostRows) {
   const md5s = [...new Set(candidates.filter((candidate) => candidate.inputHashType === 'md5')
     .map((candidate) => candidate.inputHash))];
   if (!md5s.length) return new Map();
-  const rows = await hostRows(`
+  const predicate = `md5_bin IN (${md5s.map((hash) => `unhex(${quoteString(hash)})`).join(',')})`;
+  const base = `SELECT md5_bin, sha_bin FROM NETNEW.md5_to_sha256 WHERE ${predicate}`;
+  const extra = config.extraMd5BridgeTable
+    ? ` UNION ALL SELECT md5_bin, sha_bin FROM ${validateQualifiedName(config.extraMd5BridgeTable)} WHERE ${predicate}` : '';
+  const rows = await queryRows(`
     SELECT lower(hex(md5_bin)) AS input_hash,
            arrayMap(value -> lower(hex(value)), groupUniqArray(sha_bin)) AS canonical_sha256s
-    FROM NETNEW.md5_to_sha256
-    WHERE md5_bin IN (${md5s.map((hash) => `unhex(${quoteString(hash)})`).join(',')})
+    FROM (${base}${extra})
     GROUP BY md5_bin`, config);
   return new Map(rows.map((row) => {
-    const values = row.canonical_sha256s.map((value) => normalizeHash('sha256', value)).filter(Boolean);
+    const values = [...new Set(row.canonical_sha256s.map((value) => normalizeHash('sha256', value)).filter(Boolean))];
     return [row.input_hash, {
       canonicalSha256: values.length === 1 ? values[0] : null,
       error: values.length > 1 ? 'ambiguous_md5_bridge' : null,
@@ -453,6 +534,32 @@ export async function lookupPrimary(hashes, source, config, queryRows = hostRows
   return new Map(rows.map((row) => [normalizeHash('sha256', row.hem), row]));
 }
 
+// Only an independently proven absence from BOTH profile sources may avoid a
+// graph lookup, and only for this immutable recovery target/reference revision.
+// Keep canonical hashes intact: email fallbacks still need them. Live/daily work
+// and explicit refresh always query the graph, including newly imported data.
+export async function graphLookupHashes(hashes, options, config, queryRows = hostRows) {
+  if (!hashes.length || options.refresh || !options.backfill
+      || options.backfillSource !== 'results' || !config.backfillGraphMissTable
+      || !config.backfillRequestHashTable || options.backfillHashTable !== config.backfillRequestHashTable
+      || !/^[0-9a-f]{64}$/.test(config.referenceRevision || '')) return hashes;
+  const table = validateQualifiedName(config.backfillGraphMissTable);
+  const requested = new Set(hashes);
+  const rows = await queryRows(`
+    SELECT lower(hex(sha_bin)) AS sha256, toString(reference_revision) AS reference_revision
+    FROM ${table}
+    WHERE reference_revision = ${quoteString(config.referenceRevision)}
+      AND sha_bin IN (${hashes.map(hash => `unhex(${quoteString(hash)})`).join(',')})`, config);
+  const provenAbsent = new Set();
+  for (const row of rows) {
+    if (!/^[0-9a-f]{64}$/.test(row.sha256 || '') || !/^[0-9a-f]{64}$/.test(row.reference_revision || '')) {
+      throw new Error('Invalid graph-miss cache row; refusing to infer profile absence');
+    }
+    if (row.reference_revision === config.referenceRevision && requested.has(row.sha256)) provenAbsent.add(row.sha256);
+  }
+  return hashes.filter(hash => !provenAbsent.has(hash));
+}
+
 async function lookupFlat(hashes, source, config) {
   if (!hashes.length || !source) return new Map();
   const table = `${source.database_name}.${source.table_name}`;
@@ -507,16 +614,32 @@ export async function lookupFallback(candidates, sources, config, canonicalById 
       FROM ${table}
       WHERE ${source.hash_column} IN (${hashExpressions.join(',')})${keyPredicate}`, config);
     const sourceMatches = new Map();
+    const sourceConflicts = new Set();
     for (const row of rows) {
       const email = normalizeEmail(row.email);
       const derived = email && deriveEmailHashes(email)[`${source.hash_type}_lc_hem`];
-      if (derived === row.matched_hash && !sourceMatches.has(row.matched_hash)) {
-        sourceMatches.set(row.matched_hash, { email, source: source.source_name });
-      }
+      if (derived !== row.matched_hash || sourceConflicts.has(row.matched_hash)) continue;
+      const previous = sourceMatches.get(row.matched_hash);
+      if (previous && previous.email !== email) {
+        sourceMatches.delete(row.matched_hash);
+        sourceConflicts.add(row.matched_hash);
+      } else if (!previous) sourceMatches.set(row.matched_hash, { email, source: source.source_name });
     }
     for (const { candidate, hash } of lookups) {
+      if (sourceConflicts.has(hash)) {
+        matches.set(candidate.inputHash, { error: 'ambiguous_fallback_hash' });
+        continue;
+      }
       const match = sourceMatches.get(hash);
-      if (match && !matches.has(candidate.inputHash)) matches.set(candidate.inputHash, match);
+      if (!match) continue;
+      const previous = matches.get(candidate.inputHash);
+      // Priority only breaks ties between sources that agree on the email.
+      // A direct MD5 source and a bridged SHA source must not silently disagree.
+      // Once ambiguous, later sources cannot make this input safe again.
+      if (previous?.error) continue;
+      if (previous && previous.email !== match.email) {
+        matches.set(candidate.inputHash, { error: 'ambiguous_fallback_hash' });
+      } else if (!previous) matches.set(candidate.inputHash, match);
     }
   }
   return matches;
@@ -539,6 +662,7 @@ function nextVersion() {
 
 export function shouldSkip(existing, options, config) {
   if (!existing || options.refresh) return false;
+  if (options.refreshUnmatched) return existing.status === 'success' && Boolean(existing.profile_pid_all);
   if (existing.status === 'success') return true;
   // These are fixed, independently imported reference datasets. A lookup that
   // missed against this exact verified revision cannot improve overnight.
@@ -604,6 +728,8 @@ export function resultRow(candidate, canonicalSha256, primary, flat, company, fa
     error_code: resolutionError || null,
     error_message: resolutionError === 'ambiguous_md5_bridge'
       ? 'The MD5 bridge returned more than one canonical SHA-256 value.'
+      : resolutionError === 'ambiguous_fallback_hash'
+        ? 'Verified fallback sources disagree on the email for this hash.'
       : (resolutionError === 'hash_email_mismatch'
         ? 'The selected email does not hash to the canonical SHA-256 value.'
         : null),
@@ -660,6 +786,9 @@ async function processBatch(batch, registry, config, options, stats) {
   // Cached results need no payload comparison, and a new ID has no prior
   // decision to compare. Avoid wide scattered reads for both common cases.
   await hydrateExistingDecisions(candidates, existing, config);
+  // Repeated page/hash IDs across bounded historical windows retain the first
+  // stored observation and its custom association when their resolution improves.
+  await retainFirstObservation(candidates, existing, config);
 
   const bridge = await bridgeMd5(candidates, config);
   const canonicalById = new Map(candidates.map((candidate) => [
@@ -673,11 +802,12 @@ async function processBatch(batch, registry, config, options, stats) {
     candidate.inputHashType === 'md5' ? bridge.get(candidate.inputHash)?.error || null : null,
   ]));
   const canonicalHashes = [...new Set([...canonicalById.values()].filter(Boolean))];
+  const graphHashes = await graphLookupHashes(canonicalHashes, options, config);
   const primarySource = registry.find((source) => source.source_role === 'primary');
   const supplementSource = registry.find((source) => source.source_role === 'supplement');
   const [primaryByHash, flatByHash, tenants, eventMetadata] = await Promise.all([
-    lookupPrimary(canonicalHashes, primarySource, config),
-    lookupFlat(canonicalHashes, supplementSource, config),
+    lookupPrimary(graphHashes, primarySource, config),
+    lookupFlat(graphHashes, supplementSource, config),
     lookupTenants(candidates, config),
     lookupEventMetadata(candidates, config),
   ]);
@@ -694,9 +824,10 @@ async function processBatch(batch, registry, config, options, stats) {
     const primary = canonical ? primaryByHash.get(canonical) : null;
     const flat = canonical ? flatByHash.get(canonical) : null;
     const domain = String(primary?.company_domain || flat?.company_domain || '').trim().toLowerCase();
-    return resultRow(candidate, canonical, primary, flat, companies.get(domain), fallback.get(candidate.inputHash),
+    const fallbackMatch = fallback.get(candidate.inputHash);
+    return resultRow(candidate, canonical, primary, flat, companies.get(domain), fallbackMatch?.error ? null : fallbackMatch,
       tenants.get(candidate.sourcePixelId), eventMetadata.get(candidateCorrelationKey(candidate)),
-      errorById.get(candidate.sourceResultId));
+      errorById.get(candidate.sourceResultId) || fallbackMatch?.error);
   });
   stats.success += rows.filter((row) => row.status === 'success').length;
   stats.notFound += rows.filter((row) => row.status === 'not_found').length;
@@ -705,12 +836,27 @@ async function processBatch(batch, registry, config, options, stats) {
   stats.processed += rows.length;
 }
 
-export async function resolveWindow(options, config, registry, { rows = sourceRows, processBatch: handleBatch = processBatch, progress = async () => {} } = {}) {
+export async function resolveWindow(options, config, registry, { rows = null, processBatch: handleBatch = processBatch, progress = async () => {} } = {}) {
   const stats = {
     seen: 0, invalid: 0, skipped: 0, processed: 0, inserted: 0, success: 0, notFound: 0, errors: 0,
   };
   let batch = [];
-  for await (const raw of rows(candidateSql(options), config)) {
+  let input = (rows || (options.backfillSource === 'results' ? resultSourceRows : sourceRows))(candidateSql({ ...options, resultTable: config.resultTable }), config);
+  if (options.bufferCandidates) {
+    // Drain the bounded HTTP response before lookups/inserts: resolver work must
+    // never leave ClickHouse blocked writing a long source stream.
+    const page = [];
+    for await (const raw of input) {
+      if (page.length >= options.limit) throw new Error('Backfill source exceeded page limit');
+      if (!/^[0-9a-f]{64}$/.test(raw.candidate_key || '') || raw.candidate_key <= (page.at(-1)?.candidate_key || options.backfillCursor || '')) throw new Error('Invalid or unordered backfill page cursor');
+      const candidate = candidateFromRow(raw);
+      if (!candidate || candidate.sourceResultId !== raw.candidate_key) throw new Error('Backfill cursor disagrees with immutable source result ID');
+      page.push(raw);
+    }
+    stats.last_candidate_key = page.at(-1)?.candidate_key || '';
+    input = page;
+  }
+  for await (const raw of input) {
     stats.seen += 1;
     const candidate = candidateFromRow(raw);
     if (!candidate) {
@@ -741,7 +887,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     if (!config.healthFile || (!force && Date.now() - lastHealth < 10000)) return;
     health.at = new Date().toISOString();
     try {
-      await atomicState(config.healthFile, health); healthWriteFailed = false;
+      await atomicObservation(config.healthFile, health); healthWriteFailed = false;
     } catch {
       // Health reporting is optional; only the actual checkpoint is allowed
       // to stop progress publication. An unhealthy monitor must not pause work.
@@ -775,6 +921,32 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         onWindow: state => publish({ completed_until: state.completed_until }, true) });
       await publish({ status: result.error_results ? 'error_results' : result.caught_up ? 'ok' : 'catching_up', ...result, finished_at: new Date().toISOString() }, true);
       process.stdout.write(`identity checkpoint complete: ${JSON.stringify(result)}\n`);
+      return result;
+    }
+    if (options.backfill) {
+      const source = options.backfillSource || 'observations';
+      const discoverStart = async upper => {
+        const table = source === 'results' ? config.resultTable : 'pixel_identity.rktad_sync_hit_events_all';
+        const field = source === 'results' ? 'observed_at' : 'received_at';
+        const predicate = source === 'results' ? `source='rktad' AND ifNull(${humanEventSQL()},1)` : `event_kind='identity' AND pixel_id_ok=1 AND pppid!='' AND ${humanEventSQL()}`;
+        let first = null;
+        for await (const row of (source === 'results' ? resultSourceRows : sourceRows)(`SELECT toString(minOrNull(${field})) AS first FROM ${table}
+          WHERE ${predicate} AND ${field}<parseDateTime64BestEffort(${quoteString(upper)}) SETTINGS max_threads=2,max_execution_time=60 FORMAT JSONEachRow`, { ...config, sourceQueryTimeoutMs: 90000 })) {
+          if (row.first) first = new Date(String(row.first).replace(' ', 'T') + 'Z').toISOString();
+        }
+        return first;
+      };
+      const result = await runBackfill({ file: options.backfillState || '/app/state/backfill-progress.json',
+        cycle: options.backfillCycle || new Date().toISOString().slice(0,10), revision: config.referenceRevision,
+        source, start: options.backfillStart, end: options.backfillEnd, discoverStart,
+        pageSize: options.pageSize || 5000, budgetMs: (options.maxSeconds || 90) * 1000,
+        refresh: options.refresh, refreshUnmatched: Boolean(options.refreshUnmatched), hashTable: options.backfillHashTable || '',
+        runPage: async range => {
+          const stats = await resolveWindow({ ...options, ...range }, { ...config, sourceQueryTimeoutMs: 90000 }, registry, { progress: stats => publish({ stats }) });
+          await publish({ stats }, true); return stats;
+        }, onPage: state => publish({ backfill_cycle: state.cycle, completed_until: state.window_start, backfill_totals: state.totals }, true) });
+      await publish({ status: result.totals.errors ? 'error_results' : result.complete ? 'ok' : 'catching_up', ...result, finished_at: new Date().toISOString() }, true);
+      process.stdout.write(`identity backfill complete: ${JSON.stringify(result)}\n`);
       return result;
     }
     const stats = await runRange();

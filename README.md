@@ -6,8 +6,12 @@ Browser identity collection, durable replay, profile resolution, and monitoring.
 owned capture against the dedicated ClickHouse. The original shared data is
 preserved. All 9,081,192 baseline results and the ordered feed were verified;
 the compatibility reader has switched and all buffered bytes were replayed.
-The resolver has caught up and the API feed is active. Matching is draining a
-bounded catch-up inbox; full remote backup and final sign-off remain pending.
+The December 6 bounded recovery completed with 510,813 successes and zero errors;
+the resolver is caught up and **all eight services were healthy at 01:17:59 UTC**.
+The earlier backfill timeout/scheduling defect is fixed. External consumer polling
+and provider yield remain separately unverified; local health does not prove their
+outcomes. Full restore rehearsal and final standalone sign-off remain separate
+work; dated records describe the completed remote backup and restore checks.
 Do not run an unrestricted `docker compose up` or start a second resolver.
 Read the handoff and dated cutover record before operating services.
 
@@ -19,6 +23,10 @@ Read the handoff and dated cutover record before operating services.
 | [Deployment runbook](DEPLOYMENT.txt) | Current live state and safe inspection commands |
 | [Agent handoff](docs/HANDOFF.md) | Exact images, ClickHouse details, migration evidence, unfinished work |
 | [Bot protection](docs/BOT_PROTECTION.md) | Continuous blocking, hourly verification, conservative signatures and limitations |
+| [Reader bridge recovery](docs/READER_BRIDGE.md) | Stable external-reader endpoint, automatic Docker DNS recovery, health checks and restart verification |
+| [December 6 lookup expansion](docs/LOOKUP_EXPANSION_2026-12-06.md) | Live verified-lookup worker, MD5/SHA256 indexes, completed recovery, verified gains, remaining unmatched hashes and rollback |
+| [December 5 backup improvements](docs/BACKUP_IMPROVEMENTS_2026-12-05.md) | Live upload performance, guarded retention, completed backup and remote-chain restore verification |
+| [December 5 provider review](docs/PROVIDER_REVIEW_2026-12-05.md) | Since-deployment provider yields, profile disagreements, reproduced site-policy failures and historical resolver errors |
 | [November 10 cutover and recovery](docs/CUTOVER_2026-11-10.md) | Verified data, tested images, current activation boundary and safe recovery |
 | [Standalone architecture and recovery](docs/STANDALONE.md) | Intended final topology, credentials, backups, and recovery |
 | [Change-feed operation and rollback](docs/CHANGE_FEED.md) | Indexed publication, unchanged-result suppression, verified bootstrap, tests, monitoring and recovery; activation remains opt-in |
@@ -26,18 +34,45 @@ Read the handoff and dated cutover record before operating services.
 
 ## Images and database
 
-The live capture, worker and hourly bot guard share **`identity-pixel/app:1.1.0-botguard2`**
-([Dockerfile](Dockerfile)), based on Node 22.22.0 Alpine. Backup has its own
-**`identity-pixel/backup:1.1.0-cutover3`** image ([Dockerfile.backup](Dockerfile.backup)),
-based on Python 3.12 Alpine with b2sdk 2.10.2. Images are built locally; no image
-registry publication has been performed. The exact app image passed all 129 Node tests.
-Consult the latest deployment/handoff entry for current resolver lag and health.
+Capture and the hourly bot guard remain on **`identity-pixel/app:1.1.0-botguard2`**
+([Dockerfile](Dockerfile)), based on Node 22.22.0 Alpine. The sole worker runs
+**`identity-pixel/app:1.2.3-efficient-schedule`**, started **December 6, 00:31:41.339 UTC**.
+The exact image passed **179 tests**, plus **14 independent scheduler tests**.
+Recovery completed at **December 6, 00:59:56.950 UTC**: **510,813 successful results,
+zero errors**. It recovered **135,428 MD5 + 1 SHA256 hashes**, all email-only;
+existing profiles and original session metadata were preserved. The fixed export
+cohort now has **73,819 unmatched**; the frozen all-time baseline has **506,560**.
+Including new traffic, the 01:00 recount has **506,938 unmatched**: **333,185 MD5 +
+173,753 SHA256**. All eight independent recount checks passed.
+
+The fresh native backup completed remotely at **01:16:45 UTC**: **7,225 files,
+4,505,171,784 bytes**. An independent remote-only restore of two tables through
+all **24 backup-chain members passed**, including row-count/checksum comparisons. The worker resumed at **01:03:04 UTC without the temporary
+graph cache**; verified lookup indexes, live views and the completed-request marker
+remain enabled/preserved. Live checks around 01:10 UTC confirmed the worker caught
+up, no resolution errors, an empty publication outbox and no pending replay ranges.
+See the
+[deployment record](DEPLOYMENT.txt) and [lookup rollout](docs/LOOKUP_EXPANSION_2026-12-06.md)
+for exact populations, restore requirements and current service state.
+
+Backup has its own **`identity-pixel/backup:1.2.5-progress-throughput`** image
+([Dockerfile.backup](Dockerfile.backup)), based on Python 3.12 Alpine with b2sdk
+2.10.2. Its exact image passed **25 backup tests**. Sixteen workers upload files;
+durable progress commits every 256 acknowledgements or 30 seconds, with a final
+commit before metadata/completion publication. Health reports use private atomic
+replacement without fsync. Images are built locally; no registry publication has
+been performed. The regular backup daemon resumed on this image after the
+successful one-off upload; the resumed upload took 7 minutes 51 seconds, including
+finalization, rather than representing a fresh-job benchmark.
 
 ClickHouse uses the official **`clickhouse/clickhouse-server:26.1.2.11-alpine`**
 image pinned by digest in Compose; it is not a custom database image.
 The owned container is `identity-pixel-clickhouse`, with data in
 `./data/clickhouse`, internal HTTP `http://clickhouse:8123`, native port `9000`,
-and private address `172.30.88.2`. No database port is published publicly.
+and static private address `172.30.88.5`. Its live limits are **16 CPUs / 128 GiB**;
+they were updated without a database restart. No database port is published publicly.
+The host compatibility reader connects to `127.0.0.1:19000` through the owned
+HAProxy reader bridge, which follows Docker DNS rather than a container IP.
 See the [handoff inventory](docs/HANDOFF.md#clickhouse) for schemas, source
 copies, credentials, resource limits, and administration.
 
@@ -52,16 +87,28 @@ inserts; the worker resolves observed hashes against profile data and writes
 versioned identity results. It also runs provider and consumer monitoring.
 IP/company/form/partner functionality belongs to `/projects/LP_IP2Company`.
 
+The deployed resolver uses owned, verified MD5 and SHA256 lookup indexes.
+Both indexes contain 20,013,581 reconciled edge rows; local reference inserts feed
+materialized views automatically after an explicit historical seed. The 67 imported
+pairs also have a private `state/` snapshot included by operational backups. The
+worker keeps one resolver writer, runs incremental work before bounded
+historical slices, and preserves the daily 03:17 UTC safety sweep and durable
+checkpoints. The rollout document records completed recovery and separates verified
+fixed-cohort gains from new live traffic.
+
 The intended standalone services are ClickHouse, schema initialization, capture,
-worker, hourly bot guard, Caddy ingress, optional Cloudflare Tunnel, and B2 backup. The own tunnel
+worker, hourly bot guard, Caddy ingress, optional Cloudflare Tunnel, B2 backup,
+and the inbound reader bridge. The own tunnel
 and edge currently route both public identity hosts to the owned capture.
 The private B2 bucket is `leadpipe-identity-pixel-production`; fresh operational
 and raw backups succeeded, including operational download/checksum verification.
-The first native backup hit its old timeout; the next competed with live reads.
-The supervised retry finished successfully, and a capped native snapshot is
-running. Backup cutover3 verifies quiet publication intervals before accepting
-automatic retry snapshots. Full remote completion is pending; partial files and
-originals are preserved. See the cutover record for recovery.
+Completed native full/incremental backups exist. The December 5 backup update
+adds bounded parallel uploads, batched resumable acknowledgements, daily cadence
+from snapshot start, freshness checks and guarded cleanup of verified old raw
+journals and unreferenced failed snapshots. Completed native bases and remote
+objects remain preserved. Quiet-publication snapshot checks remain enabled.
+See the deployment record for the current upload and restore-test status and
+the standalone guide for retention and recovery details.
 
 ## Repository map
 

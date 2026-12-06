@@ -4,7 +4,7 @@ import path from 'node:path';
 import { atomicState } from './identity-checkpoint.mjs';
 
 const SOURCE = 'rktad';
-export const RESOLUTION_ALGORITHM_REVISION = 'exact-primary-uint64-v2';
+export const RESOLUTION_ALGORITHM_REVISION = 'verified-md5-bridge-and-fallback-v3';
 const ID = /^[0-9a-f]{64}$/;
 const UTC = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}$/;
 const FIELDS = ['source', 'source_result_id', 'source_pixel_id', 'pppid', 'status',

@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { readFile, appendFile } from 'node:fs/promises';
-import { atomicState } from '../src/identity-checkpoint.mjs';
+import { atomicObservation } from '../src/identity-checkpoint.mjs';
+import { readBackfill } from '../src/identity-backfill.mjs';
+import { loadBackfillSchedule, persistBackfillSchedule, backfillPlan, startBackfillPlan, finishBackfillSlice, backfillArguments } from '../src/identity-scheduler.mjs';
 // Refuse to advance production checkpoints against an incompletely restored DB.
 if (process.env.IDENTITY_REQUIRE_READY === '1') {
   const ready = JSON.parse(await readFile('/app/state/dataset-ready.json', 'utf8'));
@@ -12,7 +14,7 @@ let stateWrites = Promise.resolve();
 const state = { started_at: new Date().toISOString(), jobs: {}, running: {} };
 function persist() {
  const snapshot=JSON.parse(JSON.stringify({...state, heartbeat:new Date().toISOString()}));
- stateWrites=stateWrites.then(()=>atomicState('/app/state/scheduler.json',snapshot));
+ stateWrites=stateWrites.then(()=>atomicObservation('/app/state/scheduler.json',snapshot));
  return stateWrites;
 }
 const heartbeat = setInterval(() => { persist().catch(error => { console.error(error); process.exitCode = 1; }); }, 15000);
@@ -38,9 +40,18 @@ async function run(name, script, args = [], env = {}) {
   console.log(JSON.stringify({ job: name, ...state.jobs[name] })); await persist();
   return code;
 }
-let lastBackfill;
-try { lastBackfill = JSON.parse(await readFile('/app/state/backfill-schedule.json','utf8')).day; }
-catch { lastBackfill = new Date().toISOString().slice(0,10); await atomicState('/app/state/backfill-schedule.json',{day:lastBackfill}); }
+const backfillScheduleFile = '/app/state/backfill-schedule.json';
+let backfillSchedule = await loadBackfillSchedule(backfillScheduleFile);
+const backfillRequest = process.env.IDENTITY_BACKFILL_REQUEST || '';
+if (backfillRequest.length > 150) throw new Error('IDENTITY_BACKFILL_REQUEST is too long');
+const backfillRequestSource = process.env.IDENTITY_BACKFILL_REQUEST_SOURCE || 'results';
+if (!['results','observations'].includes(backfillRequestSource)) throw new Error('Invalid IDENTITY_BACKFILL_REQUEST_SOURCE');
+const backfillHashTable = process.env.IDENTITY_BACKFILL_REQUEST_HASH_TABLE || '';
+if (backfillHashTable && !/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(backfillHashTable)) throw new Error('Invalid IDENTITY_BACKFILL_REQUEST_HASH_TABLE');
+if (backfillHashTable && backfillRequestSource !== 'results') throw new Error('Requested hash table requires results backfill');
+const backfillPageSize = Number(process.env.IDENTITY_BACKFILL_PAGE_SIZE || 5000);
+if (!Number.isSafeInteger(backfillPageSize) || backfillPageSize < 1 || backfillPageSize > 10000) throw new Error('Invalid IDENTITY_BACKFILL_PAGE_SIZE');
+async function saveBackfillSchedule(value) { backfillSchedule=await persistBackfillSchedule(backfillScheduleFile,backfillSchedule,value); }
 async function loop(task) {
  while (!stopping) {
   const started=Date.now(); await task();
@@ -51,11 +62,22 @@ async function loop(task) {
 await Promise.all([
  loop(()=>run('ingest','src/ingest.mjs',['--all-history','--checkpoint','/app/logs/ingest-checkpoint.json','--max-records','50000','--max-seconds','180'],{CH_USER:process.env.REPLAY_CH_USER,CH_PASSWORD:process.env.REPLAY_CH_PASSWORD})),
  loop(async()=>{
-  await run('identity-enrich','src/identity-enrich.mjs',['--since-minutes','30','--checkpoint','/app/state/progress.json']);
-  const now=new Date(),day=now.toISOString().slice(0,10);
-  if (!stopping && day!==lastBackfill && now.getUTCHours()*60+now.getUTCMinutes()>=197) {
-   const code=await run('identity-backfill','src/identity-enrich.mjs',['--backfill']);
-   if(code===0) {lastBackfill=day;await atomicState('/app/state/backfill-schedule.json',{day});}
+  const deadline=Date.now()+300000;
+  const code=await run('identity-enrich','src/identity-enrich.mjs',['--since-minutes','30','--checkpoint','/app/state/progress.json']);
+  // Historical work yields to live catch-up and never runs concurrently with it.
+  const incremental=JSON.parse(await readFile('/app/state/progress.json','utf8'));
+  if(code!==0 || Date.now()-Date.parse(incremental.completed_until)>10*60000) return;
+  while(!stopping && deadline-Date.now()>30000) {
+   const plan=backfillPlan(backfillSchedule,{request:backfillRequest,requestSource:backfillRequestSource,hashTable:backfillHashTable});
+   if(!plan) break;
+   await saveBackfillSchedule(startBackfillPlan(backfillSchedule,plan));
+   const seconds=Math.min(90,Math.max(1,Math.floor((deadline-Date.now()-15000)/1000)));
+   const exitCode=await run('identity-backfill','src/identity-enrich.mjs',backfillArguments(plan,{maxSeconds:seconds,pageSize:backfillPageSize}),
+     {IDENTITY_HEALTH_FILE:'/app/state/backfill-health.json'});
+   let progress=null;
+   try { progress=await readBackfill(plan.file); } catch { /* a bad checkpoint is a failed slice, never completed history */ }
+   await saveBackfillSchedule(finishBackfillSlice(backfillSchedule,plan,{code:exitCode,progress}));
+   if(exitCode!==0 || !progress || progress.cycle!==plan.cycle) break;
   }
  }),
  loop(async()=>{

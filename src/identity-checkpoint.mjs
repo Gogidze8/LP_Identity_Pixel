@@ -29,6 +29,25 @@ export async function atomicState(file, value) {
   }
 }
 
+// Monitoring snapshots are replaceable observations, never recovery state. Keep
+// readers protected from partial JSON without forcing unrelated dirty disk data
+// to stable storage. A power loss may discard this snapshot; checkpoints, outbox
+// entries and backfill scheduling MUST continue to use atomicState above.
+export async function atomicObservation(file, value) {
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  let handle;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(JSON.stringify(value) + '\n');
+    await handle.close(); handle = null;
+    await rename(temporary, file);
+  } finally {
+    if (handle) await handle.close();
+    await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  }
+}
+
 export async function readCheckpoint(file) {
   let state;
   try { state = JSON.parse(await readFile(file, 'utf8')); }
