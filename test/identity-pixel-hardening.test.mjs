@@ -211,3 +211,41 @@ test('LiveIntent late load and repeated callbacks cannot send after a terminal o
   assert.equal(identities(await repeat.bodies()).filter((p) => p.tag === 'li').length, 1);
   assert.equal(terminal(await repeat.bodies(), 'li').length, 1);
 });
+
+test('receipt cohort retries a lost reply using identical provider bytes, then stops at matching receipt', async () => {
+  const f = fixture();
+  f.context.crypto.randomUUID = () => '8d81440d-520a-48e0-966f-ffa240bcb832';
+  const listeners = new Set(), attempts = new Map(), providerFetch = f.context.fetch;
+  f.context.document.addEventListener = (_,fn) => listeners.add(fn);
+  f.context.document.removeEventListener = (_,fn) => listeners.delete(fn);
+  f.context.fetch = async (url, opts) => {
+    if (!url.endsWith('/id')) return providerFetch(url,opts);
+    const e=JSON.parse(opts.body);
+    if (!attempts.has(e.tag)) { attempts.set(e.tag,[opts.body]); throw Error('lost receipt'); }
+    attempts.get(e.tag).push(opts.body);
+    return {ok:true,text:async()=>e.delivery_id};
+  };
+  f.run(); await flush();
+  assert.equal(attempts.size,3);
+  for(const [first,second] of attempts.values()) assert.equal(first,second);
+  assert.equal(listeners.size,0);
+  assert.equal(f.timers.size,0);
+});
+
+test('hiding the page flushes a pending identity once even if the request times out later', async () => {
+  const handlers = new Set(), f = fixture();
+  f.context.crypto.randomUUID = () => '8d81440d-520a-48e0-966f-ffa240bcb832';
+  f.context.document.addEventListener = (_,fn) => handlers.add(fn);
+  f.context.document.removeEventListener = (_,fn) => handlers.delete(fn);
+  const original = f.context.fetch;
+  f.context.fetch = (url, opts) => url.endsWith('/id') ? new Promise(()=>{}) : original(url, opts);
+  f.run(); await flush();
+  assert.equal(handlers.size,3);
+  f.context.document.visibilityState='hidden';
+  for (const fn of [...handlers]) fn();
+  await f.fireTimers(4000);
+  assert.equal(handlers.size,0);
+  const events=identities(await f.bodies());
+  assert.equal(events.length,3);
+  assert.equal(new Set(events.map(e=>e.delivery_id)).size,3);
+});

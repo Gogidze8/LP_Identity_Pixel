@@ -33,7 +33,7 @@ Reviewed Compose settings use four threads, 8,192-row blocks, a 16 GiB per-query
 memory limit, a 4 MiB query-size limit and a 64 MiB HTTP response buffer for
 bounded 10,000-row batches. Buffer comparison preserved exact response bytes;
 injected mid-query errors still return HTTP 500 and fail closed.
-Capture and bot guard remain on `1.1.0-botguard2`. The
+Capture now runs `1.3.0-delivery` with the restored beacon browser template after the [receipt trial](DELIVERY_RECEIPTS.md). Bot guard runs `1.1.0-botguard2`. The
 [lookup rollout record](LOOKUP_EXPANSION_2026-12-06.md) separates verified data,
 activation and verified backfill outcomes.
 

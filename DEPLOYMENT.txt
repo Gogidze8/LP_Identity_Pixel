@@ -1,3 +1,20 @@
+December 7, 14:52 UTC — Receipt trial stopped for new page loads.
+
+Through 14:50:11 UTC, 42/53,961 reported positives lacked payloads with receipts
+versus 7/53,850 with beacons. The canonical capture now mounts deploy/pixel-beacon.js
+(the verified pre-trial template). The 1.3.0 server still serves receipts to open pages.
+Candidate and canonical browser probes passed. The scheduled report includes the
+trial and any in-flight trial runs after the stop. Treat subsequent new runs as legacy.
+
+December 6, 17:17 UTC — Capture delivery trial is live
+
+Capture runs identity-pixel/app:1.3.0-delivery. Eligible randomized runs are
+split approximately 50/50 between identity delivery receipts and legacy beacon.
+The worker, bot guard, database and provider integrations retain their existing
+deployment. See docs/DELIVERY_RECEIPTS.md for the exact image, retry semantics,
+comparison query, 24-hour follow-up, and capture-only rollback. No final uplift
+claim has been established.
+
 December 6, 12:02 UTC — Dedicated identity reader tuning
 
 External payload and verification reads were exceeding the caller's 2 GiB limit.

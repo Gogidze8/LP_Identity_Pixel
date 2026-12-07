@@ -336,6 +336,7 @@ export async function createListener(config = readConfig()) {
     queueMaxRecords: config.logQueueMaxRecords,
   });
   await writer.initialize();
+  const receipts = new Map();
 
   const chSink = chConfig.write
     ? new ChSink({
@@ -409,6 +410,33 @@ export async function createListener(config = readConfig()) {
       record.response = { status: responseDetails.status, bytes: responseDetails.bytes, mode: responseDetails.mode };
       // Append before acknowledging the browser. This is not an fsync/power-loss
       // guarantee; failed writes must never receive a successful acknowledgement.
+      if (request.method === 'POST' && request.url === '/id' && !body.truncated && body.received_bytes <= 65536) {
+        let event;
+        try { event = JSON.parse(Buffer.from(body.data, 'base64').toString('utf8')); } catch {}
+        if (event && ['li','fxf','td'].includes(event.tag) && INSTALL_UUID.test(event.run)
+            && event.delivery_id === event.run + '.' + event.tag) {
+          // Scope idempotency to the exact serialized event, including its installation.
+          const digest = body.sha256;
+          const stableId = [digest.slice(0,8),digest.slice(8,12),digest.slice(12,16),
+            digest.slice(16,20),digest.slice(20,32)].join('-');
+          record.request_id = stableId;
+          const prior = receipts.get(digest);
+          const receipt = Buffer.from(event.delivery_id);
+          const details = { status: prior ? 200 : 201, mode: 'identity_receipt', bytes: receipt.length,
+            body: receipt, contentType: 'text/plain; charset=utf-8' };
+          if (prior) await prior;
+          else {
+            record.response = { status: 201, mode: details.mode, bytes: receipt.length };
+            const writing = writer.write(record);
+            receipts.set(digest, writing);
+            try { await writing; } catch (error) { receipts.delete(digest); throw error; }
+            if (receipts.size > 16384) receipts.delete(receipts.keys().next().value);
+            if (chSink) chSink.push(record);
+          }
+          sendResponse(response, details, stableId);
+          return;
+        }
+      }
       await writer.write(record);
       sendResponse(response, responseDetails, requestId);
       if (chSink) chSink.push(record);

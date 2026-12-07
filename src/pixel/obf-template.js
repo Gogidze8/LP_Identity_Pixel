@@ -33,9 +33,53 @@ try{
   document[d(92)]=d(91)+'='+B+';'+d(93);
   try{window[d(94)][d(96)](d(91),B);}catch(e){}
 }catch(e){}
+// One identity event per provider/run. Keep pending bodies only in page memory.
+function sendIdentityWithReceipt(url, body, id) {
+  var finished = false, attempts = 0, timer;
+  function cleanup() {
+    finished = true;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', hidden);
+  }
+  function beacon() {
+    if (finished) return;
+    cleanup();
+    try { if (navigator.sendBeacon(url, new Blob([body], {type:'text/plain'}))) return; } catch (_) {}
+    // A refused beacon never entered the browser queue.
+    try { window.fetch(url, {method:'POST', body:body, keepalive:true, credentials:'omit'}).catch(function(){}); } catch (_) {}
+  }
+  function hidden() { if (document.visibilityState === 'hidden') beacon(); }
+  function attempt() {
+    if (finished) return;
+    var current = ++attempts;
+    function retry() {
+      if (finished || current !== attempts) return;
+      clearTimeout(timer);
+      if (attempts === 2) beacon();
+      else attempt();
+    }
+    timer = setTimeout(retry, 4000);
+    try {
+      window.fetch(url, {method:'POST', body:body, keepalive:true, credentials:'omit'})
+        .then(function(response) {
+          if (!response.ok) throw Error();
+          return response.text();
+        }).then(function(receipt) {
+          if (receipt === id) cleanup();
+          else retry();
+        }, retry);
+    } catch (_) { retry(); }
+  }
+  document.addEventListener('visibilitychange', hidden);
+  if (document.visibilityState === 'hidden') beacon();
+  else attempt();
+}
+
+var receiptArm=/^[89a-f][0-9a-f]{7}-/i.test(R)&&typeof document.addEventListener==='function'&&typeof window.fetch==='function';
 function P(t,x){
-  var b=null;
-  try{b=J({[d(3)]:t,[d(4)]:x,[d(5)]:__i,[d(97)]:__u,[d(6)]:$,[d(7)]:Date.now(),[d(70)]:R,[d(90)]:B,pxv:'1.0.7'});}catch(e){}
+  var b=null,deliveryId=receiptArm&&t!=='h'?R+'.'+t:undefined;
+  try{b=J({[d(3)]:t,[d(4)]:x,[d(5)]:__i,[d(97)]:__u,[d(6)]:$,[d(7)]:Date.now(),[d(70)]:R,[d(90)]:B,pxv:'1.0.7',delivery_version:1,delivery_arm:receiptArm?'receipt':'beacon',delivery_id:deliveryId});}catch(e){}
+  if(deliveryId&&b){try{sendIdentityWithReceipt(_+d(1),b,deliveryId);return;}catch(e){}}
   try{if(navigator[d(80)]){if(navigator[d(80)](_+d(1),new Blob([b],{type:d(85)})))return;}}catch(e){}
   try{window[d(0)](_+d(1),{[d(10)]:d(2),[d(8)]:b,[d(9)]:true})[d(49)](function(){});}catch(e){}
 }

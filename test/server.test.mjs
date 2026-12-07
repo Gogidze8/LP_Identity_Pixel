@@ -383,3 +383,23 @@ test('TESTY placeholder filter is full-string anchored (valid 0x/fx hashes survi
   assert.equal(TESTY.test('deadbeef'), true, 'deadbeef placeholder is filtered');
   assert.equal(TESTY.test('test@example.com'), false, 'emails are not touched by this filter');
 });
+
+test('concurrent delivery retries receive receipts after one successful append; failed appends can retry', async () => {
+  const logDir = await mkdtemp(path.join(os.tmpdir(), 'receipt-'));
+  const listener = await createListener({logDir, logMaxBytes:1e6, maxBodyBytes:65536, responseMode:'pixel'});
+  try {
+    await new Promise(resolve => listener.server.listen(0,'127.0.0.1',resolve));
+    const id = INSTALL_ID + '.td';
+    const options = {port:listener.server.address().port,method:'POST',route:'/id',
+      body:JSON.stringify({run:INSTALL_ID,tag:'td',delivery_id:id})};
+    const append = listener.writer.append;
+    listener.writer.append = async () => { throw Error('simulated disk error'); };
+    assert.equal((await request(options)).status,500);
+    listener.writer.append = append;
+    const replies = await Promise.all([request(options),request(options),request(options)]);
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,200,201]);
+    assert.ok(replies.every(r=>r.body.toString()===id));
+    const logs = await Promise.all((await readdir(logDir)).map(f=>readFile(path.join(logDir,f),'utf8')));
+    assert.equal(logs.join('').trim().split('\n').length,1);
+  } finally { await listener.close(); await rm(logDir,{recursive:true,force:true}); }
+});

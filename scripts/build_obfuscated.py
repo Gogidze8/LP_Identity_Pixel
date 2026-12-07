@@ -175,9 +175,12 @@ try{{
   document[{D('cookie')}]={D('dsb')}+'='+B+';'+{D('path=/;max-age=31536000;samesite=lax;secure')};
   try{{window[{D('localStorage')}][{D('setItem')}]({D('dsb')},B);}}catch(e){{}}
 }}catch(e){{}}
+{open(os.path.join(ROOT,'src/pixel/delivery.js')).read()}
+var receiptArm=/^[89a-f][0-9a-f]{{7}}-/i.test(R)&&typeof document.addEventListener==='function'&&typeof window.fetch==='function';
 function P(t,x){{
-  var b=null;
-  try{{b=J({{[{D('tag')}]:t,[{D('data')}]:x,[{D('i')}]:__i,[{D('u')}]:__u,[{D('url')}]:$,[{D('ts')}]:Date.now(),[{D('run')}]:R,[{D('b')}]:B,pxv:'1.0.7'}});}}catch(e){{}}
+  var b=null,deliveryId=receiptArm&&t!=='h'?R+'.'+t:undefined;
+  try{{b=J({{[{D('tag')}]:t,[{D('data')}]:x,[{D('i')}]:__i,[{D('u')}]:__u,[{D('url')}]:$,[{D('ts')}]:Date.now(),[{D('run')}]:R,[{D('b')}]:B,pxv:'1.0.7',delivery_version:1,delivery_arm:receiptArm?'receipt':'beacon',delivery_id:deliveryId}});}}catch(e){{}}
+  if(deliveryId&&b){{try{{sendIdentityWithReceipt(_+{D('/id')},b,deliveryId);return;}}catch(e){{}}}}
   try{{if(navigator[{D('sendBeacon')}]){{if(navigator[{D('sendBeacon')}](_+{D('/id')},new Blob([b],{{type:{D('text/plain')}}})))return;}}}}catch(e){{}}
   try{{window[{D('fetch')}](_+{D('/id')},{{[{D('method')}]:{D('POST')},[{D('body')}]:b,[{D('keepalive')}]:true}})[{D('catch')}](function(){{}});}}catch(e){{}}
 }}

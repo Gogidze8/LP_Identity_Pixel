@@ -34,8 +34,8 @@ Read the handoff and dated cutover record before operating services.
 
 ## Images and database
 
-Capture and the hourly bot guard remain on **`identity-pixel/app:1.1.0-botguard2`**
-([Dockerfile](Dockerfile)), based on Node 22.22.0 Alpine. The sole worker runs
+Capture uses **identity-pixel/app:1.3.0-delivery** with the restored beacon browser template after the [delivery receipt trial](docs/DELIVERY_RECEIPTS.md).
+The hourly bot guard runs **identity-pixel/app:1.1.0-botguard2**. The sole worker runs
 **`identity-pixel/app:1.2.3-efficient-schedule`**, started **December 6, 00:31:41.339 UTC**.
 The exact image passed **179 tests**, plus **14 independent scheduler tests**.
 Recovery completed at **December 6, 00:59:56.950 UTC**: **510,813 successful results,
