@@ -51,3 +51,15 @@ test('existing leg query stays aggregate; optional per-site query groups install
   assert.match(legQuery(window, { byInstallation: true }), /^SELECT release, install_id, leg,/);
   assert.match(legQuery(window, { byInstallation: true }), /GROUP BY release, install_id, leg/);
 });
+
+test('a day of publications far above the weekly median raises a surge flag', async () => {
+  const { publicationSurge, assessIdentityOperations: assess } = await import('../scripts/identity_health.mjs');
+  // December 2026: about 110k/day normal, 5.5M/day while unchanged results were republished.
+  assert.equal(publicationSurge({ last_24h: '5526104', baseline_median: 120637 }), true);
+  assert.equal(publicationSurge({ last_24h: 141861, baseline_median: 114164 }), false);
+  assert.equal(publicationSurge({ last_24h: 361000, baseline_median: 120637 }), false);
+  assert.equal(publicationSurge({ last_24h: 20000, baseline_median: 100 }), false);
+  assert.equal(publicationSurge({ last_24h: 900000, baseline_median: 0 }), false);
+  assert.equal(publicationSurge(undefined), false);
+  assert.ok(assess({ publications: { last_24h: 6013935, baseline_median: 120470 } }).includes('identity_publication_surge'));
+});

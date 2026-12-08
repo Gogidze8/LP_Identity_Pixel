@@ -1,3 +1,75 @@
+December 8, 22:33-22:50 UTC — Result lookup tables, publication-surge alert, potfile re-import.
+
+Requested by the API consumer after the republication incident (entry below).
+
+1. Lookup tables LIVE: pixel.identity_results_by_page_v1 and
+   pixel.identity_results_by_person_v1, filled by materialized views on
+   identity_results_v1 and backfilled per partition. Verified complete: 12,841,368 page
+   rows and 7,250,395 person rows, zero current results missing. identity_reader has SELECT.
+   Host pass-through Distributed tables of the same names were ADDED in the shared host
+   ClickHouse with SELECT for intent_api_ro (additive only; nothing existing changed).
+   500-key lookups: 22-54 ms. See docs/RESULT_LOOKUPS.md. The consumer must change its
+   queries to use them; person rows can be stale and must be confirmed by id.
+2. Worker image identity-pixel/app:1.2.6-publication-alert,
+   sha256:e99e2c66d520cc39b2f0c879cb8cf395a44b1303aeeb339f613a9c681f10562c = 1.2.4 plus
+   only scripts/identity_health.mjs. New flag identity_publication_surge when the last
+   24 h of feed publications exceed 3x the median of the seven prior days (and 50,000).
+   184/184 tests locally; 181/184 in the image (same 3 capture-only delivery failures).
+   A first build (1.2.5, 22:44 UTC) had a doubled SETTINGS clause in the new query, so the
+   check raised identity_publication_check_failed; 1.2.6 fixes it (verified in the
+   container: last_24h 3,345,591 vs median 120,744). 1.2.5 must not be reused.
+   Only the worker was recreated, with the backfill idle and the outbox empty. The flag is
+   EXPECTED to stay raised until about Dec 9 15:05 UTC, while the incident is inside the 24 h window.
+3. Potfiles re-imported at 22:16 UTC: 874 new verified emails (3,703 total). See handoff.
+
+Decided NOT to do:
+- Feed cleanup. 8,530,773 of the 14,265,662 rows published Dec 6 03:17 - Dec 8 15:04 are
+  exact copies of another publication of the same result. Nothing was deleted: the
+  consumer has not confirmed its reader tolerates rows vanishing ahead of its cursor.
+- Forced-merge table setting on identity_results_v1. Since the fix it holds ~1 row per
+  result; forcing merges would rewrite multi-GiB partitions and inflate every
+  incremental backup. The surge alert covers the recurrence case instead.
+- Backfill throttling. The sweep already runs only when live resolution is within
+  10 minutes of current, in slices of at most 90 s, and now publishes only real changes.
+
+December 8, 15:03 UTC — Worker 1.2.4-feed-dedupe stops unchanged republication.
+
+Cause: since the first daily cycle under 1.2.3 (Dec 6 03:18 UTC), the daily sweep
+re-resolves every miss and email-only success since Sept 1 (--refresh-unmatched).
+The unchanged-result check compared a fresh payload containing
+event_data.static_params.custom = {} with the stored JSON column, which drops
+empty objects and null-valued keys. Only results with non-empty custom params
+(~0.6%) compared equal, so about 5.5M identical results/day received new versions
+in identity_changes_v1 and identity_results_v1 (Dec 6: 6.01M, Dec 7: 5.53M; Nov 28 to Dec 5:
+105k-153k/day). The Dec 6 00:12-00:59 requested recovery (510,813 not_found->success)
+was intended and is unaffected.
+
+Fix: resultDecision compares payloads in stored JSON form (src/identity-change-feed.mjs
+storedJsonForm). Image identity-pixel/app:1.2.4-feed-dedupe,
+sha256:6dc44e18fed8c8af8fc62c41e49d741a241d2593cfb75308451a546a69fe2b64, is the exact
+1.2.3 image plus only that file (verified by per-file hash). Tests in the image: 180/183;
+the 3 failures are capture delivery tests that also fail in 1.2.3 (capture code
+not present in the worker base). Pre-deploy dry run on production (no writes,
+health file redirected to /tmp): same 1,693 re-resolved candidates, 6 unchanged with
+1.2.3 and 1,693 unchanged with the fix. Only the worker was recreated
+(compose.yaml image pin); the interrupted slice retried at 15:18:34 as designed,
+progress/cursor/outbox preserved, no checkpoint reset.
+
+Verified after deploy: 16 backfill pages processed 69,003 candidates and published 515,
+all genuine not_found->success transitions (zero identical republications); feed
+volume fell from ~23k to ~0.6-1.1k per 5 minutes; outbox empty, frontier advancing,
+errors 0. identity-health exit 1 is the pre-existing provider-yield alert.
+Rollback: pin 1.2.3-efficient-schedule again and recreate only the worker (restores
+the republication defect). Before-state evidence: migration/feed-dedupe-20261208/.
+Not done here: rows already published to identity_changes_v1 are untouched and the
+commit frontier was not moved (the API consumer holds a position in that feed).
+identity_results_v1 merged per partition 15:32-15:47 UTC (OPTIMIZE ... PARTITION ID ... FINAL):
+25.5M physical rows -> 12.78M for 12.77M results. 202609, 202611 and 202612 had identical
+FINAL count/IDs/fingerprint before and after; 202610 had identical count/IDs and a
+fingerprint difference explained by 230 real changes the worker published during
+the merge (physical rows = results + 230). Evidence: migration/feed-dedupe-20261208/merge/merge.jsonl.
+The next native incremental backup will include the rewritten parts (~20 GiB).
+
 December 7, 14:52 UTC — Receipt trial stopped for new page loads.
 
 Through 14:50:11 UTC, 42/53,961 reported positives lacked payloads with receipts

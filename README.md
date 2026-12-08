@@ -36,8 +36,8 @@ Read the handoff and dated cutover record before operating services.
 
 Capture uses **identity-pixel/app:1.3.0-delivery** with the restored beacon browser template after the [delivery receipt trial](docs/DELIVERY_RECEIPTS.md).
 The hourly bot guard runs **identity-pixel/app:1.1.0-botguard2**. The sole worker runs
-**`identity-pixel/app:1.2.3-efficient-schedule`**, started **December 6, 00:31:41.339 UTC**.
-The exact image passed **179 tests**, plus **14 independent scheduler tests**.
+**`identity-pixel/app:1.2.6-publication-alert`** (1.2.3-efficient-schedule plus the unchanged-result comparison fix and a publication-surge alert), started **December 8, 22:46 UTC**; see DEPLOYMENT.txt.
+The 1.2.3 base image passed **179 tests**, plus **14 independent scheduler tests**.
 Recovery completed at **December 6, 00:59:56.950 UTC**: **510,813 successful results,
 zero errors**. It recovered **135,428 MD5 + 1 SHA256 hashes**, all email-only;
 existing profiles and original session metadata were preserved. The fixed export

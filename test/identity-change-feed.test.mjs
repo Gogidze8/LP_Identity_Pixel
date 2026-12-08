@@ -89,6 +89,28 @@ test('decisions normalize stored dates, decimal confidence and JSON key ordering
   }
 });
 
+test('re-resolved results compare equal to their ClickHouse JSON stored form', () => {
+  const candidate = { source: 'rktad', sourceResultId: 'e'.repeat(64),
+    sourcePixelId: '10000000-0000-4000-8000-000000000001', pppid: 'fixture-page',
+    inputHashType: 'sha256', inputHash: 'b'.repeat(64), observedAt: '2026-10-25 00:04:21.933', customParams: {} };
+  const stored = fresh => ({ ...fresh, payload: undefined, result_version: '1', emitted_at: 'earlier',
+    // Exactly what ClickHouse 26.1 returns for this payload: the empty custom object is not stored.
+    payload_json: JSON.stringify({ ...fresh.payload, event_data: { static_params: { intid: 'fixture-page',
+      pid: '10000000-0000-4000-8000-000000000001' } } }) });
+  const negative = resultRow(candidate, null, null, null, null, null, {}, null, null);
+  assert.deepEqual(negative.payload.event_data.static_params.custom, {});
+  assert.deepEqual(changedResults([negative], new Map([[candidate.sourceResultId, stored(negative)]])), []);
+  const fallback = resultRow(candidate, null, null, null, null, { email: 'person@example.com', source: 'verified' }, {}, null, null);
+  assert.deepEqual(changedResults([fallback], new Map([[candidate.sourceResultId, stored(fallback)]])), []);
+  // Real changes still publish: negative to match, new custom association, nested null removal only.
+  assert.equal(changedResults([fallback], new Map([[candidate.sourceResultId, stored(negative)]])).length, 1);
+  const custom = resultRow({ ...candidate, customParams: { client: 'x' } }, null, null, null, null, null, {}, null, null);
+  assert.equal(changedResults([custom], new Map([[candidate.sourceResultId, stored(negative)]])).length, 1);
+  assert.equal(resultDecision({ ...negative, payload: { a: [null], b: [], c: '' } }),
+    resultDecision({ ...negative, payload: undefined, payload_json: '{"a":[null],"b":[],"c":"","d":{"e":null}}' }));
+  assert.notEqual(resultDecision({ ...negative, payload: { a: [] } }), resultDecision({ ...negative, payload: { a: [null] } }));
+});
+
 test('negative graph lookups are reused only for the exact verified reference revision', () => {
   const revision = 'a'.repeat(64);
   const config = { changeFeedEnabled: true, referenceRevision: revision, notFoundRetryHours: 24 };

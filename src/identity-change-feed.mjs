@@ -33,9 +33,27 @@ function instant(value) {
   return new Date(ms).toISOString();
 }
 
+// The ClickHouse JSON payload column stores neither null-valued object keys nor
+// objects that are empty after that (e.g. static_params.custom = {}); array
+// elements, empty arrays and empty strings are kept. Compare a freshly built
+// payload in that stored form, or every hydrated prior decision looks changed.
+export function storedJsonForm(value) {
+  if (Array.isArray(value)) return value.map(storedJsonForm);
+  if (!value || typeof value !== 'object') return value;
+  const kept = [];
+  for (const [key, child] of Object.entries(value)) {
+    if (child === null || child === undefined) continue;
+    const normalized = storedJsonForm(child);
+    if (normalized && typeof normalized === 'object' && !Array.isArray(normalized)
+      && !Object.keys(normalized).length) continue;
+    kept.push([key, normalized]);
+  }
+  return Object.fromEntries(kept);
+}
+
 /** Publication timestamps, versions and last-check times do not change identity. */
 export function resultDecision(row) {
-  const payload = row.payload ?? (row.payload_json ? JSON.parse(row.payload_json) : {});
+  const payload = storedJsonForm(row.payload ?? (row.payload_json ? JSON.parse(row.payload_json) : {}));
   return createHash('sha256').update(JSON.stringify(sorted({
     source: row.source, source_result_id: row.source_result_id,
     source_pixel_id: row.source_pixel_id, pppid: row.pppid, status: row.status,

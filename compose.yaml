@@ -251,7 +251,7 @@ services:
       start_period: 90s
     logging: *logging
   worker:
-    image: identity-pixel/app:1.2.3-efficient-schedule
+    image: identity-pixel/app:1.2.6-publication-alert
     container_name: identity-pixel-worker
     command: [node, scripts/worker.mjs]
     init: true

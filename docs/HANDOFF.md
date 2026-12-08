@@ -654,3 +654,59 @@ Rerun relevant checks for new code/config changes. No source data deletion, acco
 removal, checkpoint reset, DNS cutover, or full migration completion is implied by
 these earlier tests. During rollback reconcile new JSONL/results before switching
 writers back; never overwrite acknowledged progress with an older saved cursor.
+
+### Verified email import on 2026-12-07
+
+Both original potfiles from `exports/crack` were uploaded to the private project B2
+bucket under `identity/imports/potfiles/<file-sha256>/<filename>` and downloaded
+for byte verification. The live worker uses the existing registered binary indexes.
+To repeat this import, run
+`python3 scripts/import_email_potfiles.py exports/crack/{md5,sha256}.potfile`
+from the project root in Bash. The importer verifies each supplied digest against
+the original bytes before inserting deduplicated normalized email pairs. It reads
+both indexes back and prints aggregate counts. Keep source files private.
+
+Of 2,828 distinct eligible emails, 2,818 were newly indexed and 10 were already
+present. Both normalized hash types resolved for every email in the live worker
+lookup test. 264 MD5 rows failed the email-format filter. For 79 MD5 and 37 SHA-256
+rows the original bytes and normalized email hash differently. Only the normalized
+hashes for those emails enter the resolver indexes. No historical results replay
+was started for this import.
+
+### Unchanged-result republication fixed on 2026-12-08
+
+From the first 1.2.3 daily cycle (Dec 6 03:18 UTC) to Dec 8 15:03 UTC, the daily
+`--refresh-unmatched` sweep republished about 5.5M identical results per day. The
+comparison counted `static_params.custom = {}` as a change because the stored JSON
+column drops empty objects and null-valued keys. The worker now runs
+`identity-pixel/app:1.2.4-feed-dedupe`: the 1.2.3 image with only
+`src/identity-change-feed.mjs` replaced. After deployment, the historical sweep
+publishes only real changes (verified: 515 of 69,003 candidates, all
+not_found->success). The sweep keeps its scope, so it still performs about 5.5M
+lookups per day; it no longer publishes them. Rows already in
+`identity_changes_v1` and the commit frontier were deliberately left untouched;
+the API consumer holds a position in that feed. Its bridge was about 14.5M behind
+on Dec 8 and must drain on its own. Do not reset or rewrite to hide that lag.
+
+Merging `identity_results_v1` is COMPLETE (15:32-15:47 UTC; 25.5M physical rows ->
+12.78M for 12.77M results). It ran per partition with `OPTIMIZE ... PARTITION ID ... FINAL`. Each
+partition's FINAL count, distinct IDs and (id, version, status) fingerprint are
+compared before and after. Script and results: `migration/feed-dedupe-20261208/merge/`.
+The rewritten parts make the next native incremental backup roughly the table size (~20 GiB).
+The requested page/person lookups are live as two tables: see `docs/RESULT_LOOKUPS.md`
+and the December 8 22:33 UTC entry in DEPLOYMENT.txt, which also lists the worker image
+`1.2.6-publication-alert` and the consumer requests deliberately not carried out
+(feed cleanup, forced-merge setting, throttling). Open: the consumer must adopt the
+lookups and confirm whether the 8.53M exact-copy feed rows may be deleted.
+
+### Potfile re-import on 2026-12-08 (22:16 UTC)
+
+`exports/crack/{md5,sha256}.potfile` had grown since the first import (3,727 and
+1,658 rows). The same importer was rerun: 3,703 distinct eligible emails, 2,829
+already indexed, 874 newly inserted, and all 3,703 read back from both verified
+lookup indexes. 264 MD5 rows failed the email-format filter. Both fallback sources
+(`verified_email_md5_v1`, `verified_email_sha256_v1`) are enabled, so new traffic
+uses them at once. At import time 9,464 stored results (1,246 hashes) for these
+emails were still `not_found`; no manual replay was started, and the daily
+refresh-unmatched sweep (next 03:17 UTC) re-resolves them. The updated files were
+NOT re-uploaded to B2 in this step.

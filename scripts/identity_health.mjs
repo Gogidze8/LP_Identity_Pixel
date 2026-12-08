@@ -7,7 +7,15 @@ import { atomicState, readCheckpoint } from '../src/identity-checkpoint.mjs';
 import { hostQuery, readConfig } from '../src/identity-enrich.mjs';
 import { query, legQuery, windowOptions, interval95 } from './pixel_identification_report.mjs';
 
-export function assessIdentityOperations({ checkpoint, worker, sample, reads, errors = [] }, now = Date.now()) {
+// A day of feed publications far above the recent norm means unchanged results
+// are being republished (December 2026) or a bulk re-check is burying live traffic.
+// The median of the seven prior days tolerates earlier surge days in the baseline.
+export function publicationSurge(publications, factor = 3, minimum = 50000) {
+  const last = Number(publications?.last_24h), median = Number(publications?.baseline_median);
+  return Number.isFinite(last) && Number.isFinite(median) && median > 0 && last > minimum && last > factor * median;
+}
+
+export function assessIdentityOperations({ checkpoint, worker, sample, reads, publications, errors = [] }, now = Date.now()) {
   const flags = [...errors];
   if (!checkpoint) flags.push('identity_checkpoint_missing');
   else if (now - Date.parse(checkpoint.completed_until) > 20 * 60000) flags.push('identity_resolution_delayed');
@@ -16,6 +24,7 @@ export function assessIdentityOperations({ checkpoint, worker, sample, reads, er
   if (sample?.unresolved > 0) flags.push('identity_unresolved_observations');
   if (sample?.error_results > 0) flags.push('identity_error_results');
   if (Number(reads?.failed || 0) > 0) flags.push('identity_consumer_read_failures');
+  if (publicationSurge(publications)) flags.push('identity_publication_surge');
   return [...new Set(flags)];
 }
 
@@ -99,6 +108,12 @@ export async function main(env = process.env, { writeState = true } = {}) {
   try {
     [checked.reads] = await hostRows(`SELECT failed,scan_limit_failures,latest_failure FROM pixel.identity_consumer_health_v1`, config);
   } catch { errors.push('identity_consumer_check_failed'); }
+  try {
+    [checked.publications] = await hostRows(`SELECT sumIf(n, age = 0) AS last_24h, medianExactIf(n, age > 0) AS baseline_median
+      FROM (SELECT intDiv(dateDiff('second', emitted_at, now64(6)), 86400) AS age, toUInt64(count()) AS n
+        FROM pixel.identity_changes_v1 WHERE source='rktad' AND emitted_at > now64(6) - INTERVAL 8 DAY AND emitted_at <= now64(6)
+        GROUP BY age)`, config);
+  } catch { errors.push('identity_publication_check_failed'); }
   let changes = [];
   try {
     const current = windowOptions({ minutes: 30 }), day = 86400000;
@@ -117,7 +132,7 @@ export async function main(env = process.env, { writeState = true } = {}) {
   const result = { ...checked, ...assessment, flags, note: 'Unresolved counts are a rotating 128-key sample, not a backlog total. Provider comparisons are descriptive, not causal.' };
   if (writeState) await atomicState(file, result);
   console.log(JSON.stringify({ event: 'identity_operational_health', at: result.at, completed_until: checked.checkpoint?.completed_until, worker_status: checked.worker?.status,
-    sample: checked.sample, reads: checked.reads, flags, confirmed: assessment.confirmed, provider_changes: changes }));
+    sample: checked.sample, reads: checked.reads, publications: checked.publications, flags, confirmed: assessment.confirmed, provider_changes: changes }));
   for (const flag of assessment.confirmed) console.error(`ALERT: identity: ${flag}`);
   if (assessment.confirmed.length) process.exitCode = 1;
   return result;
