@@ -696,8 +696,12 @@ The rewritten parts make the next native incremental backup roughly the table si
 The requested page/person lookups are live as two tables: see `docs/RESULT_LOOKUPS.md`
 and the December 8 22:33 UTC entry in DEPLOYMENT.txt, which also lists the worker image
 `1.2.6-publication-alert` and the consumer requests deliberately not carried out
-(feed cleanup, forced-merge setting, throttling). Open: the consumer must adopt the
-lookups and confirm whether the 8.53M exact-copy feed rows may be deleted.
+(feed cleanup, forced-merge setting, throttling). The feed cleanup ran on 2026-12-09 00:45 UTC under the consumer's replacement rule:
+14,118,665 publications about pre-Dec-6 visits were removed from `identity_changes_v1`
+after being copied to `pixel.identity_changes_removed_20261209`. That holding table
+keeps the delete reversible; whether and when to drop it is the owner's decision.
+The feed is therefore no longer a complete publication history for Dec 6-8.
+Open: the consumer must adopt the lookups.
 
 ### Potfile re-import on 2026-12-08 (22:16 UTC)
 
@@ -710,3 +714,6 @@ uses them at once. At import time 9,464 stored results (1,246 hashes) for these
 emails were still `not_found`; no manual replay was started, and the daily
 refresh-unmatched sweep (next 03:17 UTC) re-resolves them. The updated files were
 NOT re-uploaded to B2 in this step.
+
+To add further hash-to-email pairs, follow `docs/ADDING_VERIFIED_EMAILS.md`.
+Baseline on 2026-12-08 22:55 UTC: 520,279 of 3,227,987 unique HEMs never resolved.

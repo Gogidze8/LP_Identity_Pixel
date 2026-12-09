@@ -25,6 +25,8 @@ Read the handoff and dated cutover record before operating services.
 | [Bot protection](docs/BOT_PROTECTION.md) | Continuous blocking, hourly verification, conservative signatures and limitations |
 | [Reader bridge recovery](docs/READER_BRIDGE.md) | Stable external-reader endpoint, automatic Docker DNS recovery, health checks and restart verification |
 | [December 6 lookup expansion](docs/LOOKUP_EXPANSION_2026-12-06.md) | Live verified-lookup worker, MD5/SHA256 indexes, completed recovery, verified gains, remaining unmatched hashes and rollback |
+| [Result lookup tables](docs/RESULT_LOOKUPS.md) | Page and person lookup tables for consumers of identity results, how to query them and their stale-row caveat |
+| [Adding verified emails](docs/ADDING_VERIFIED_EMAILS.md) | How to import more hash-to-email pairs so more visitors are identified, and what happens afterwards |
 | [December 5 backup improvements](docs/BACKUP_IMPROVEMENTS_2026-12-05.md) | Live upload performance, guarded retention, completed backup and remote-chain restore verification |
 | [December 5 provider review](docs/PROVIDER_REVIEW_2026-12-05.md) | Since-deployment provider yields, profile disagreements, reproduced site-policy failures and historical resolver errors |
 | [November 10 cutover and recovery](docs/CUTOVER_2026-11-10.md) | Verified data, tested images, current activation boundary and safe recovery |

@@ -1,3 +1,22 @@
+December 9, 00:45 UTC — Feed cleanup requested by the API consumer: 14,118,665 rows removed.
+
+Rule (theirs; it replaced the earlier keep-last rule, which was never run):
+pixel.identity_changes_v1 rows with source='rktad', emitted_at > 2026-12-06 00:47:00 and
+<= 2026-12-08 15:10:00 UTC, and observed_at < 2026-12-06 00:00:00. These are publications
+about visits before Dec 6: the republished duplicates AND real changes, including most
+of the Dec 6 recovery's not_found->success publications emitted after 00:47.
+identity_results_v1 still holds the current state of every one of those results.
+
+Before deleting, the rows were copied to pixel.identity_changes_removed_20261209
+(14,118,665 rows; count and content fingerprint identical to the source selection).
+No reader has access to that table. It is the only way to restore the rows into the feed
+besides the B2 backups up to 20261208T021353Z; do not drop it without the owner's decision.
+Delete: ALTER TABLE ... DELETE IN PARTITION 202612, 00:45:02-00:45:13 UTC, mutation done.
+Verified: 0 matching rows remain; 427,051 rows kept in the range; feed total
+29,033,573 -> 14,914,908 (exact difference). Not touched: identity_results_v1,
+identity_change_commits_v1, both lookup tables, anything emitted after Dec 8 15:10.
+Worker kept running: errors 0, outbox empty, frontier advancing.
+
 December 8, 22:33-22:50 UTC — Result lookup tables, publication-surge alert, potfile re-import.
 
 Requested by the API consumer after the republication incident (entry below).
