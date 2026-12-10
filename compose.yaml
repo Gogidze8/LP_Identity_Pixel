@@ -194,7 +194,7 @@ services:
       retries: 3
       start_period: 180s
   capture:
-    image: identity-pixel/app:1.3.0-delivery
+    image: identity-pixel/app:1.3.3-botpolicy4  # 1.3.0-delivery plus src/bot-policy.mjs, src/bot-networks.mjs, src/server.mjs (bot checks only), scripts/bot-guard.mjs
     build:
       context: .
       args:
@@ -224,7 +224,7 @@ services:
       db-init: {condition: service_completed_successfully}
     logging: *logging
   bot-guard:
-    image: identity-pixel/app:1.1.0-botguard2
+    image: identity-pixel/app:1.1.3-botpolicy4  # 1.1.0-botguard2 plus src/bot-policy.mjs, src/bot-networks.mjs, scripts/bot-guard.mjs
     container_name: identity-pixel-bot-guard
     command: [node, scripts/bot-guard.mjs]
     init: true
@@ -251,7 +251,7 @@ services:
       start_period: 90s
     logging: *logging
   worker:
-    image: identity-pixel/app:1.2.6-publication-alert
+    image: identity-pixel/app:1.2.8-botpolicy3  # 1.2.6-publication-alert plus only src/bot-policy.mjs and scripts/bot-guard.mjs
     container_name: identity-pixel-worker
     command: [node, scripts/worker.mjs]
     init: true

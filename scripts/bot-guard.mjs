@@ -4,7 +4,10 @@ import path from 'node:path';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { atomicState } from '../src/identity-checkpoint.mjs';
-import { BOT_POLICY_VERSION, BOT_SIGNATURES, humanEventSQL } from '../src/bot-policy.mjs';
+import { BOT_POLICY_VERSION, BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, humanEventSQL } from '../src/bot-policy.mjs';
+import { BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
+// One address inside each listed network, with an ordinary browser agent.
+export const NETWORK_PROBES = BLOCKED_NETWORKS.map(n => n.cidrs[0].split('/')[0].replace(/::$/, '::1').replace(/\.0$/, '.1'));
 
 const DIRECTORY = process.env.BOT_GUARD_STATE_DIR || '/app/bot-state';
 const HOSTS = ['cdn.rktad.com', 'fortnum.leadpipe.com'];
@@ -33,13 +36,23 @@ export function probeRequest(url, { headers, method = 'GET', body } = {}) {
 export async function verifyEnforcement(fetchImpl = probeRequest, url = 'http://capture:8876') {
   let blocked = 0;
   for (const host of HOSTS) {
-    for (const token of BOT_SIGNATURES) {
+    for (const userAgent of [...BOT_SIGNATURES.map(token => `${token}/1.0`), ...BOT_EXACT_USER_AGENTS]) {
       const response = await fetchImpl(`${url}/sync/resolve`, {
-        headers: { Host: host, 'User-Agent': `${token}/1.0`, 'CF-IPCountry': 'US' },
+        headers: { Host: host, 'User-Agent': userAgent, 'CF-IPCountry': 'US' },
         signal: AbortSignal.timeout(5000), redirect: 'manual',
       });
       await response.arrayBuffer();
       if (response.status !== 403) throw new Error('Known crawler enforcement probe failed');
+      blocked++;
+    }
+    for (const ip of NETWORK_PROBES) {
+      const response = await fetchImpl(`${url}/sync/resolve`, {
+        headers: { Host: host, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+          'CF-IPCountry': 'US', 'CF-Connecting-IP': ip },
+        signal: AbortSignal.timeout(5000), redirect: 'manual',
+      });
+      await response.arrayBuffer();
+      if (response.status !== 403) throw new Error('Blocked network enforcement probe failed');
       blocked++;
     }
     const response = await fetchImpl(`${url}/sync/resolve`, {
@@ -63,15 +76,16 @@ async function source(sql) {
 export async function audit({ verify = verifyEnforcement, read = source, now = Date.now() } = {}) {
   const enforcement = await verify();
   // The generic expression only queues candidates. It never adds a block or IP.
+  // Widened 2026-12-09: automation often names itself without bot/crawler/spider.
   const candidates = await read(`SELECT substring(user_agent,1,384) user_agent,
     uniqExact(request_id) requests,uniqExactIf(request_id,method='POST') posts
     FROM pixel_identity.raw_requests WHERE timestamp>=now()-INTERVAL 1 HOUR
     AND host IN ('cdn.rktad.com','fortnum.leadpipe.com')
     AND splitByChar('?',url)[1] IN ('/sync/resolve','/id','/id/')
-    AND match(lower(user_agent),'bot|crawler|spider|headless') AND ${humanEventSQL()}
+    AND match(lower(user_agent),'bot|crawl|spider|headless|scan|audit|research|check|monitor|preview|validator|fetch|scrap|lighthouse|agent|python|curl|java|ruby|http|test|^.{0,11}$') AND ${humanEventSQL()}
     GROUP BY user_agent ORDER BY requests DESC LIMIT 50`);
   return { checked_at: new Date(now).toISOString(), policy_version: BOT_POLICY_VERSION,
-    signatures: [...BOT_SIGNATURES], enforcement, candidates_for_review: candidates,
+    signatures: [...BOT_SIGNATURES], exact_user_agents: [...BOT_EXACT_USER_AGENTS], enforcement, candidates_for_review: candidates,
     mode: 'continuous blocking; hourly verification; no automatic heuristic or IP blocking' };
 }
 export async function main(mode = process.argv[2] || 'daemon') {

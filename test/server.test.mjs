@@ -13,7 +13,7 @@ const CUSTOM_U = 'customer:account 42';
 async function request({ port, method = 'GET', route = '/', headers = {}, body = null }) {
   return new Promise((resolve, reject) => {
     const outgoing = http.request(
-      { host: '127.0.0.1', port, path: route, method, headers: { Host: 'cdn.rktad.com', ...headers } },
+      { host: '127.0.0.1', port, path: route, method, headers: { Host: 'cdn.rktad.com', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36', ...headers } },
       (incoming) => {
         const chunks = [];
         incoming.on('data', (chunk) => chunks.push(chunk));

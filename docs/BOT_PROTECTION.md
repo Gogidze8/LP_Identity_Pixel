@@ -1,22 +1,28 @@
 # Identity bot protection
 
-Deployed November 11, 2026. Policy: `declared-automation-20261111-v1`.
+Deployed November 11, 2026; extended December 9, 2026. Current policy:
+`automation-20261209-v4`: 199 User-Agent tokens plus 6 exact User-Agents (v3), plus
+behaviour-proven networks and a reload-loop limit in `src/bot-networks.mjs` (v4). See "December 9, 2026
+extension" below for what changed and what is NOT yet done at Cloudflare.
 This is a conservative exclusion policy, not a measured 99.9% bot classifier.
 User-Agent signatures are self-declared and spoofable; disguised automation can
-pass. No country, shared IP, traffic-volume, or generic `bot` substring is used
-by the new collector policy to decide that a visitor is a bot.
+pass. No country, shared IP, traffic-volume, or generic `bot` substring alone is used
+to decide that a visitor is a bot. Since v4 an IP or range is listed only with
+behaviour evidence (see below), and volume counts only as a sustained single-site loop.
 
 ## Enforcement
 
 Only `cdn.rktad.com` and `fortnum.leadpipe.com`, on `/sync/resolve`, `/id`, and
 `/id/`, are affected. IP/company/form/partner hosts remain outside this collector.
 
-Reviewed tokens: AmazonSelectionExplorerBot, OAI-SearchBot, OAI-AdsBot, GPTBot,
+The full token list is `BOT_SIGNATURES` in `src/bot-policy.mjs`. The first nine
+(v1) reviewed tokens: AmazonSelectionExplorerBot, OAI-SearchBot, OAI-AdsBot, GPTBot,
 ChatGPT-User, YelpBot, LinkedInBot, FackleBot, and HeadlessChrome. ChatGPT-User
 can represent a user-initiated automated fetch; it is deliberately excluded from
 person identification. These tokens do not authenticate the operator's identity.
 
-1. Cloudflare blocks the added crawler tokens before origin. Existing verified
+1. Cloudflare blocks the nine v1 crawler tokens before origin (the 89 tokens added
+   on December 9 are enforced at origin only until Cloudflare is updated). Existing verified
    bot, reviewed crawler, and headless rules remain in place. The two reviewed
    crawler rules were extended, preserving their original expressions. Their
    deployed configuration is in `deploy/bot-policy-cloudflare.json`; this file is
@@ -37,8 +43,8 @@ use token boundaries. The implementation is `src/bot-policy.mjs`.
 ## Hourly service
 
 Compose service `bot-guard` runs immediately at startup and every hour thereafter.
-Blocking itself is continuous. It checks 18 blocked origin probes and two normal
-browser controls, then reads the previous hour's source requests for up to 50
+Blocking itself is continuous. It checks two blocked origin probes per signature
+(196 with policy v2; 18 with v1) and two normal browser controls, then reads the previous hour's source requests for up to 50
 unreviewed crawler-like signatures. These are review candidates only: the job
 never promotes a new signature or blocks an IP automatically. It verifies origin
 enforcement; it does not continuously verify or repair Cloudflare rules.
@@ -61,6 +67,53 @@ docker compose logs --tail 10 bot-guard
 cat state/bot-guard/latest.json
 docker compose exec bot-guard node scripts/bot-guard.mjs health
 ```
+
+## December 9, 2026 extension (policy v2)
+
+Four weeks of hourly candidates (671 reports, 99 distinct User-Agents) were reviewed
+at the owner's request to block every agent that is certainly automation. 97 of
+the 99 declare themselves a crawler, scanner, link-preview or AI fetcher and are
+now covered by 89 added tokens (about 103,900 candidate requests, most of them
+POSTs; AITrainingBot alone 78,888). Two were left out as not certain: `Brightbot 1.0`
+and `CenterBot/1.0` on an iPhone Safari agent. `facebookexternalhit` is included: it
+is the link-preview fetcher (also sent by iMessage previews), never a page visit.
+
+Tokens may now contain a dot, slash or space (`ID.me-PDOA-Bot`, `investshield.it/bot`,
+`Wiretap Labs Domain Validator`). The module rejects any other character at load,
+and a dot is emitted as `[.]` so the SQL literal carries no backslash.
+
+Live since 12:05-12:07 UTC: capture `1.3.1-botpolicy2`, worker `1.2.7-botpolicy2`,
+bot-guard `1.1.1-botpolicy2`. Each is its previous image plus only
+`src/bot-policy.mjs` (verified per file). Details, verification and rollback are in
+the December 9 12:07 UTC entry of DEPLOYMENT.txt.
+
+NOT done: Cloudflare. No Cloudflare credential was available to this change, so
+these 89 tokens still reach origin, where capture answers 403 without reading the
+body. Proposed rules are in `deploy/bot-policy-cloudflare-pending-20261209.json`
+(prepared, unapplied; new rules, the two existing reviewed rules untouched).
+`deploy/bot-policy-cloudflare.json` still describes what is deployed there.
+No IP was blocked and no heuristic was added. Past results for these agents are kept.
+
+## December 9, 2026 extension (policy v3)
+
+Automation that does not call itself a bot: scripts and HTTP libraries, page-speed
+testers (Lighthouse, WebPageTest), Google tools, AI agents and fetchers, link previews,
+and self-declared scanners and research tools. A missing or blank User-Agent and the
+exact values noua, node, Ruby, Google and unknown are also refused. 61,621 requests from
+145 agents in the prior four weeks. Real in-app and privacy browsers stay allowed. The
+hourly review filter was widened so this class appears for review. Details: the
+December 9 12:38 UTC entry of DEPLOYMENT.txt. Cloudflare was not changed for v3.
+
+## December 9, 2026 extension (policy v4): networks and reload loops
+
+Capture checks CF-Connecting-IP against `BLOCKED_NETWORKS` (scanner farms, Meta's
+crawler range, iQor's 24/7 monitors, a burst source, and 78 IPs whose desktop
+"Chrome" never sends client hints while visiting 10+ customer sites). It also refuses
+an IP that loads the same site more than 1,000 times in a rolling hour, for 24 hours.
+Audit records carry the label (`Network:<label>` or `ReloadLimit`), never the IP.
+Listed IPs are a snapshot: cloud addresses rotate, so re-run the per-IP review
+(queries in the December 9 14:19 UTC DEPLOYMENT.txt entry's evidence) rather than
+growing the list by hand. Never list an IP for country, ISP or volume alone.
 
 ## Evidence and remaining limits
 

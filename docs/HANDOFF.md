@@ -1,3 +1,114 @@
+December 9, 14:19-14:20 UTC — Policy v4: behaviour-proven automation networks and a reload-loop limit.
+
+Requested by the owner after a per-IP behaviour review: block what is certainly not human.
+Capture now also refuses identity-path requests (403, body unread, audit label only, no IP
+recorded) when CF-Connecting-IP falls in src/bot-networks.mjs BLOCKED_NETWORKS:
+  cn-scanner-farm   222.141.5.0/24 (80 IPs, 201k loads/28d, 182 sites, 24/7, no client hints)
+  sg-scanner-farm   31 /24s in 43.172.194-198, 43.173.173-182, 161.120.171-188 (~100 identical IPs each)
+  meta-crawler      2a03:2880:f800::/40 (0 identity posts; other Meta ranges with real FB-app agents NOT listed)
+  iqor-monitor      5 IPs used only by one Linux Chrome agent loading iqor.com every minute, 168/168 hours
+  spacewell-burst   3 IPs, ~900 loads/hour, Chrome 114, no hints
+  hintless-multisite-chrome 78 IPs (205.169.39.x, GCP 34/35/136.x, AWS): desktop "Chrome" that never
+                    sends client hints, >=30 loads and >=10 different sites in 7 days.
+And a reload limit: more than 1,000 GET /sync/resolve of one site (Referer host) from one IP in a
+rolling hour blocks that IP+site for 24 h (in-memory per capture process; resets on restart).
+Evidence: 154.7.70.236 looped 55,754 loads (3,417/h) on one site Dec 5-6, producing 55,739 results
+for ONE person (7.7% of the week's successes); 154.30.107.184 looped faqs.ably.com (1,386/h). The
+busiest human-looking IP+site peaked at ~620/hour. Neither loop IP is listed; the limit covers them.
+Not blocked (not provably automation): Google infrastructure ranges (possible VPN users; the
+"pageburst" renderer there is NOT yet in the name list), Apple 17/8, 98.158.230.0/23, Azure ranges in
+general, dealership offices, developer testing (kiko, reflex, leadpipe office), residential PL IPs,
+and the general "Chrome without client hints" rule (18k IPs with 1-3 loads each: unprovable).
+Existing results/feed rows (incl. the 55,739 duplicates) are untouched.
+
+Images (worker unchanged on 1.2.8-botpolicy3; its resolver SQL did not change):
+  capture   identity-pixel/app:1.3.3-botpolicy4  sha256:a66f274afe2738716ee88549b4be916241967de42c3247e43d3f7524df1db51e
+            = 1.3.2-botpolicy3 + src/bot-policy.mjs, src/bot-networks.mjs, src/server.mjs, scripts/bot-guard.mjs
+  bot-guard identity-pixel/app:1.1.3-botpolicy4  sha256:0641b78879137ff9cb1d72b0e55a19386a60eec01641e78d5752bc9634378adc
+            = 1.1.2-botpolicy3 + src/bot-policy.mjs, src/bot-networks.mjs, scripts/bot-guard.mjs
+src/server.mjs was HEAD's file (identical to the running capture's) plus only the bot checks.
+Tests 187/187 locally; capture image 185/187 with no new failures; bot-guard image fails the two
+capture tests because it carries an older server.mjs it never runs.
+bot-guard probes one address per network per host (422 probes). Rollout: candidate-and-edge swap
+14:19:29-14:19:42, candidate exit 0 and removed; bot-guard 14:20:05. In the first 5 minutes real
+traffic was refused from every listed network. Rollback: migration/bot-policy-v4-20261209/compose-before.yaml.
+
+December 9, 12:38-12:41 UTC — Bot policy v3: automation that does not call itself a bot.
+
+Requested by the owner after a four-week traffic review. Agents whose User-Agent lacks
+bot/crawler/spider never reached the hourly review list. v3 adds 101 tokens (199 total) and
+six exact whole-User-Agent values: '' (missing/blank), noua, node, Ruby, Google, unknown.
+Newly blocked in the prior 28 days: 145 distinct agents, 61,621 requests (46,926 POSTs), each
+mapped to an intended rule. Largest: SimGym/1 16,966; Chrome-Lighthouse 16,098; PTST
+(WebPageTest) 7,469; GoogleAgent-Chrome 2,977; node-fetch 2,341; noua 2,298; GoogleOther 1,698;
+Claude-Agent 1,280; RSiteAuditor 1,252. Includes AI agents/fetchers (Claude-User, Claude-Agent,
+Perplexity-User, Bedrock AgentCore, Firecrawl...), consistent with ChatGPT-User in v1.
+Their identity yield was small: ~300 successful results in 28 days of ~3.16M.
+Deliberately still allowed: Ecosia, DuckDuckGo, Yahoo apps, Facebook/Instagram/Shop in-app
+browsers, Phantom wallet, MaryJaneOS, DeepSeek desktop, bare "Mozilla/5.0", the TikTok
+local_test agent, Brightbot, CenterBot, and our own IdentityGuardProbe control.
+
+bot-guard now also probes the exact values (410 probes per run) and its review filter is
+widened (scan|audit|research|check|monitor|preview|fetch|lighthouse|agent|python|curl|http|
+test|very short UAs...) so agents like these get listed. Still review-only, never auto-blocks.
+Test request helpers now send a browser User-Agent (a request without one is blocked).
+
+Images, each = previous image plus only src/bot-policy.mjs and scripts/bot-guard.mjs:
+  capture   identity-pixel/app:1.3.2-botpolicy3  sha256:7549ad92e2e546d5151ef4b10f87631dd63c15fc0780cc42a096298c8e1e859b  (was 1.3.1-botpolicy2)
+  worker    identity-pixel/app:1.2.8-botpolicy3  sha256:30f7042e08bf37c0998239fd97b65f2481b424bdcf65e96cc7d68f3c637c0348  (was 1.2.7-botpolicy2)
+  bot-guard identity-pixel/app:1.1.2-botpolicy3  sha256:aa840bb42de180fdaa61c0f584d0842d291437a3ed925b7b1b0c92da7ce2ebce  (was 1.1.1-botpolicy2)
+Tests 184/184 locally; in-image failure sets identical to v2 (code absent from base images).
+Rollout: same candidate-and-edge swap via the Caddy admin API (edge on candidate 12:38:53,
+back on capture 12:40:05, candidate exit 0, removed; its journal file is preserved).
+bot-guard 12:40:29: 410 blocked, 2 controls. Worker recreated 12:40:51 with outbox empty; the
+interrupted backfill slice retried 12:55:58 as designed (pages 749 -> 752, errors 0); resolver
+windows 12:41-12:56 errors 0. Cloudflare unchanged (origin enforcement judged sufficient by the
+owner). Rollback: previous images in migration/bot-policy-v3-20261209/compose-before.yaml.
+
+December 9, 12:05-12:07 UTC — Bot policy v2: 89 more self-declared automation signatures blocked at origin.
+
+Requested by the owner: block every agent that is certainly a bot. Source: the 671 hourly
+bot-guard reports since Nov 11 (99 distinct crawler-like User-Agents, never promoted before).
+Policy declared-automation-20261209-v2 has 98 signatures (v1: 9). 97 of the 99 observed agents
+now match (about 103,900 candidate requests in four weeks; AITrainingBot 78,888, SEOUtilsBot
+15,818). Left out as not certain: "Brightbot 1.0" and "CenterBot/1.0". Only src/bot-policy.mjs
+changed (plus its test); no IP block, no heuristic, nothing retroactive.
+
+Images, each = its previous image plus only src/bot-policy.mjs (per-file hash diff in evidence):
+  capture   identity-pixel/app:1.3.1-botpolicy2  sha256:c98eb52232af2f8d1703cd842f3bfa5eac54b9310f0e6c640297dcdff3a635c6  (was 1.3.0-delivery)
+  worker    identity-pixel/app:1.2.7-botpolicy2  sha256:4d7256b7ba766a029fe7e477c2896115a14c19ff9d56c08d06bb74c057c4eab8  (was 1.2.6-publication-alert)
+  bot-guard identity-pixel/app:1.1.1-botpolicy2  sha256:e1e596af5f5b05e9133a22af5ff60cea5a3f4a61d8bb8c8860f9e50c82218ed3  (was 1.1.0-botguard2)
+compose.yaml pins all three. The capture build args in compose.yaml still describe 1.3.0;
+a compose build would NOT reproduce these overlay images.
+Tests: 184/184 locally. In the images: capture 182/184, worker 181/184, bot-guard 135/154; the
+failures are tests for code each base image does not contain (as before); the three
+bot-policy tests pass in all three.
+
+How it was rolled out:
+- Capture: temporary candidate (docker compose run, same mounts/env) verified with 196 blocked
+  probes + 2 browser controls; edge switched to it at 12:05:03 through the Caddy admin API
+  (POST /load inside the edge container; the caddy CLI fails there with "newosproc"); canonical
+  capture recreated 12:05:26; edge switched back 12:05:44 to the unchanged deploy/Caddyfile;
+  candidate stopped with exit 0 and removed. Edge log 12:05-12:06: no 5xx. The candidate's
+  journal file logs/requests-20261209T120422074Z-7-1.jsonl is preserved for replay.
+- bot-guard recreated 12:06:14: first run 196 blocked probes, 2 controls, 0 candidates.
+- Worker recreated 12:06:52 with the outbox empty. The daily:2026-12-09 backfill was mid-slice:
+  that slice was interrupted (backfill-schedule last_failure 12:06:50, exit 128) and retried at
+  12:22:00 as designed; pages 725 -> 728, errors 0, cursor/progress preserved, no checkpoint reset.
+  Resolver windows at 12:07, 12:12, 12:17 and 12:22 completed with errors 0.
+- The new SQL pattern ran against the dedicated ClickHouse (hourly audit query, 78 ms).
+- Real traffic: 49 Lightpanda requests were refused in the first 20 minutes.
+
+NOT DONE — Cloudflare. No Cloudflare credential was available, so the 89 new signatures are
+refused by capture (403, body unread, audit record only) instead of before origin.
+Proposed rules: deploy/bot-policy-cloudflare-pending-20261209.json (unapplied).
+deploy/bot-policy-cloudflare.json remains the inventory of what is deployed there.
+
+Rollback: pin the three previous images in compose.yaml (copy: compose-before.yaml in the
+evidence folder), recreate worker and bot-guard individually, and swap capture with the same
+candidate-and-edge steps. Evidence: migration/bot-policy-20261209/. Read docs/BOT_PROTECTION.md.
+No readiness marker was created; standalone sign-off items are unchanged.
+
 December 7, 14:52 UTC — Receipt trial stopped for new page loads.
 
 Through 14:50:11 UTC, 42/53,961 reported positives lacked payloads with receipts
@@ -714,6 +825,39 @@ uses them at once. At import time 9,464 stored results (1,246 hashes) for these
 emails were still `not_found`; no manual replay was started, and the daily
 refresh-unmatched sweep (next 03:17 UTC) re-resolves them. The updated files were
 NOT re-uploaded to B2 in this step.
+
+### Anonymous-HEM potfile import on 2026-12-09 (13:17-13:20 UTC)
+
+`exports/anonymous-hems/{md5,sha256}.potfile` hold emails cracked from the exported
+never-resolved HEMs (49,744 MD5 and 24,020 SHA-256 rows, no digest mismatch; 264 MD5
+rows failed the email-format filter). The same importer was run: 51,729 distinct
+eligible emails, 902 already indexed, 50,827 newly inserted, all 51,729 read back
+from both verified lookup indexes. A read-only check just before the import found
+73,504 hashes (286,894 stored results) for these emails still `not_found`.
+No manual replay or second resolver was started. The running `daily:2026-12-09`
+sweep was at the 2026-10-29 visit day at import time and began publishing the
+conversions on its next page; visits before that day convert in the
+`daily:2026-12-10` sweep. EXPECT the `identity_publication_surge` alert for about a
+day: roughly 287,000 real `not_found` -> `success` publications (email-only). The
+feed consumer was NOT notified beforehand by the importing agent; the owner knows.
+Open: files not uploaded to B2; re-run the "Checking the effect" query after the
+Dec 10 sweep completes to confirm the conversions.
+
+### Second potfile import on 2026-12-09 (19:54-20:08 UTC)
+
+Requested by the owner; same importer, two runs, both exit 0 with full read-back.
+1. `exports/no-identity-hems-20261209/{md5,sha256}.potfile`: 32,610 distinct emails,
+   471 already indexed, 32,139 inserted. Pre-import read-only check: 46,974 hashes
+   (154,371 stored results) still `not_found`.
+2. `exports/adhoc-2026-12-09/sha256.potfile` with an empty MD5 file: 184,991 distinct
+   emails, 139,646 already indexed, 45,345 inserted. Pre-import check: 14,603 hashes
+   (68,575 results) still `not_found`; the two matched sets may overlap.
+At 20:08 UTC the `daily:2026-12-09` sweep was already at the Dec 6 visit day, so
+nearly all of these convert in `daily:2026-12-10` (03:17 UTC start). The publication
+surge from the 13:17 import therefore continues for roughly another day. Same open
+items as above: consumer not pre-notified by the agent, files not in B2, final
+conversion counts unverified. `exports/no-identity-hems-20261209/{md5,sha256}.txt`
+(snapshot 13:22 UTC) now includes hashes that have an email; use the `_uncracked` lists.
 
 To add further hash-to-email pairs, follow `docs/ADDING_VERIFIED_EMAILS.md`.
 Baseline on 2026-12-08 22:55 UTC: 520,279 of 3,227,987 unique HEMs never resolved.

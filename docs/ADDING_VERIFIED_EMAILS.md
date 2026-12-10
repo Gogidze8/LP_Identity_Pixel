@@ -27,7 +27,7 @@ The importer:
 - reads every email back from both lookup indexes and fails if any is missing;
 - prints aggregate counts only.
 
-It currently requires both file arguments.
+It currently requires both file arguments; pass an empty file for a hash type you do not have.
 
 ## What happens afterwards
 
@@ -68,7 +68,17 @@ Baseline on 2026-12-08 22:55 UTC: 520,279 anonymous of 3,227,987 unique HEMs
 - 2026-12-07: first import, 2,818 new emails.
 - 2026-12-08: files had grown; 874 new emails, 3,703 in total. At import time
   1,246 anonymous hashes (9,464 results) matched them.
+- 2026-12-09 13:17-13:20 UTC: `exports/anonymous-hems/{md5,sha256}.potfile` (cracked
+  from the exported never-resolved HEMs; 49,744 and 24,020 rows). 51,729 distinct
+  eligible emails, 902 already indexed, 50,827 inserted, all read back from both
+  indexes. At import time 73,504 anonymous hashes (286,894 results) matched them.
+- 2026-12-09 19:54-20:08 UTC: two runs. `exports/no-identity-hems-20261209/{md5,sha256}.potfile`
+  (32,759 and 14,482 rows): 32,610 emails, 471 already indexed, 32,139 inserted; 46,974
+  anonymous hashes (154,371 results) matched. `exports/adhoc-2026-12-09/sha256.potfile`
+  (184,992 rows, run with an empty MD5 file): 184,991 emails, 139,646 already indexed,
+  45,345 inserted; 14,603 anonymous hashes (68,575 results) matched. The two matched sets
+  may overlap.
 
 Record each further import in `docs/HANDOFF.md`. Upload the source files to the
 private B2 bucket under `identity/imports/potfiles/<file-sha256>/<filename>` as
-was done for the first import; the December 8 versions have not been uploaded.
+was done for the first import; the December 8 versions and the December 9 files have not been uploaded.

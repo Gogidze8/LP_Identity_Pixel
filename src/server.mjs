@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ChSink } from './ch-sink.mjs';
 import { botSignature, isIdentityPath, BOT_POLICY_VERSION } from './bot-policy.mjs';
+import { blockedNetwork, ReloadLimiter } from './bot-networks.mjs';
 
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_DIR = path.resolve(SOURCE_DIR, '..');
@@ -233,6 +234,10 @@ async function captureBody(request, maxBodyBytes) {
   };
 }
 
+function refererHost(referer) {
+  try { return referer ? new URL(referer).hostname.toLowerCase() : ''; } catch { return ''; }
+}
+
 function headerValue(request, name) {
   const value = request.headers[name];
   return Array.isArray(value) ? value.join(', ') : value ?? null;
@@ -337,6 +342,7 @@ export async function createListener(config = readConfig()) {
   });
   await writer.initialize();
   const receipts = new Map();
+  const reloadLimiter = new ReloadLimiter(config.reloadLimit || {});
 
   const chSink = chConfig.write
     ? new ChSink({
@@ -356,8 +362,17 @@ export async function createListener(config = readConfig()) {
       if (!IDENTITY_HOSTS.has(requestHostname(request)) || requestPathname(request.url) === '/a.js') {
         request.resume(); response.writeHead(404, { 'Cache-Control': 'no-store' }); response.end(); return;
       }
-      const signature = isIdentityPath(requestPathname(request.url))
+      const pathname = requestPathname(request.url);
+      let signature = isIdentityPath(pathname)
         ? botSignature(headerValue(request, 'user-agent'), headerValue(request, 'sec-ch-ua')) : null;
+      if (!signature && isIdentityPath(pathname)) {
+        // Cloudflare sets CF-Connecting-IP; the edge is reachable only through the tunnel.
+        const clientIp = headerValue(request, 'cf-connecting-ip');
+        const network = blockedNetwork(clientIp);
+        if (network) signature = `Network:${network}`;
+        else if (request.method === 'GET' && pathname === '/sync/resolve'
+          && reloadLimiter.hit(clientIp, refererHost(headerValue(request, 'referer')))) signature = 'ReloadLimit';
+      }
       if (signature) {
         request.resume();
         // Audit the decision, never the query string, cookies, IP or POST body.

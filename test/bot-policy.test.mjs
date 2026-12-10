@@ -4,18 +4,59 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { BOT_SIGNATURES, botSignature, humanEventSQL } from '../src/bot-policy.mjs';
+import { BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, botSignature, humanEventSQL } from '../src/bot-policy.mjs';
 import { createListener } from '../src/server.mjs';
 import { rawRow, organizedRow, payloadRow } from '../src/transform.mjs';
-import { verifyEnforcement, audit, probeRequest } from '../scripts/bot-guard.mjs';
+import { verifyEnforcement, audit, probeRequest, NETWORK_PROBES } from '../scripts/bot-guard.mjs';
+import { blockedNetwork, ReloadLimiter, BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
 
 test('only reviewed complete automation tokens match; ordinary browser/device names stay allowed', () => {
   for (const token of BOT_SIGNATURES) {
     for (const ua of [token, `${token}/1.0`, `Mozilla/5.0 (compatible; ${token}/1.0; +https://example.invalid)`]) assert.equal(botSignature(ua),token);
     assert.equal(botSignature(`Not${token}Browser`),null);
   }
-  for (const ua of ['', 'Mozilla/5.0 (Android; CUBOT X70) Chrome/156.0 Safari/537.36', 'Mozilla/5.0 (RobotShop Customer App)', 'curl/8.0', 'Mozilla/5.0']) assert.equal(botSignature(ua), null);
+  for (const ua of ['Mozilla/5.0 (Android; CUBOT X70) Chrome/156.0 Safari/537.36', 'Mozilla/5.0 (RobotShop Customer App)', 'Mozilla/5.0', 'Mozilla/5.0 IdentityGuardProbe/1.0']) assert.equal(botSignature(ua), null);
+  // v3: blank/missing and script agents; exact words only match the whole User-Agent.
+  for (const [ua, sig] of [['', 'EmptyUserAgent'], ['   ', 'EmptyUserAgent'], [undefined, 'EmptyUserAgent'], ['noua', 'noua'], ['Ruby', 'Ruby'], ['node', 'node'],
+    ['Google', 'Google'], ['curl/8.14.1', 'curl'], ['SimGym/1', 'SimGym'], ['AHC/2.1', 'AHC'], ['Python/3.13 aiohttp/3.13.3', 'aiohttp'],
+    ['Mozilla/5.0 (Linux; Android 7.0; Moto G (4)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4695.0 Mobile Safari/537.36 Chrome-Lighthouse', 'Chrome-Lighthouse'],
+    ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 PTST/261109.195727', 'PTST'],
+    ['Mozilla/5.0 (X11; Linux x86_64)  AppleWebKit/537.36 (KHTML, like Gecko; Google Web Preview)  Chrome/157.0.8103.78 Safari/537.36', 'Google Web Preview'],
+    ['Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)', 'Claude-User'],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 (PhantomJsCloud.com/6.2025.4.20)', 'PhantomJsCloud.com'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 (Apple/0.1; +http://www.apple.com/)', 'Apple/0.1'],
+  ]) assert.equal(botSignature(ua), sig);
+  // Real browser apps and the deliberately unblocked ambiguous agents stay allowed.
+  for (const ua of ['Google Chrome', 'Ruby Browser 2', 'node-webkit app',
+    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36 (Ecosia android@156.0.0.0)',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 DuckDuckGo/7 Safari/605.1.15',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 YahooSearch/10.6.3',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Phantom/ios/26.38.1.55538',
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.8127.38 Safari/537.36 MaryJaneOS/1.0 (+https://mjos.app)',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) @deepseek-ai/dsh-desktop/0.2.2-rc.3 Chrome/152.0.7977.130 Electron/44.7.0 Safari/537.36',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15',
+  ]) assert.equal(botSignature(ua), null);
   assert.equal(botSignature('Mozilla/5.0', '"HeadlessChrome";v="154"'), 'HeadlessChrome');
+  // Observed 2026-12-09 candidates, verbatim, including tokens with a dot, a slash and spaces.
+  for (const [ua, token] of [
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36 AITrainingBot/1.0', 'AITrainingBot'],
+    ['SEOUtilsBot/2.19.0 (+https://seoutils.app/bot)', 'SEOUtilsBot'],
+    ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 ID.me-PDOA-Bot/1.0 (+https://id.me)', 'ID.me-PDOA-Bot'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 13_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 (+https://investshield.it/bot)', 'investshield.it/bot'],
+    ['Wiretap Labs Domain Validator (+https://wiretaplabs.com/bot/)', 'Wiretap Labs Domain Validator'],
+    ['Mozilla/5.0 (compatible; Baiduspider-render/2.0; +http://www.baidu.com/search/spider.html)', 'Baiduspider-render'],
+    ['Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36 Robot.alp User Agent 1.0', 'Robot.alp'],
+    ['Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.8103.78 Mobile Safari/537.36 (compatible; Google-Safety; +http://www.google.com/bot.html)', 'Google-Safety'],
+    ['msl-chat-redteam (Chromium headless)', 'msl-chat-redteam'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/86.0.4240.183 Safari/537.36 webtru_crawler', 'webtru_crawler'],
+  ]) assert.equal(botSignature(ua), token);
+  // A dot in a token is literal, and unreviewed or ordinary agents stay allowed.
+  for (const ua of ['IDxme-PDOA-Bot/1.0', 'Robotxalp', 'Brightbot 1.0', 'CenterBot/1.0',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/480.0]',
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
+  ]) assert.equal(botSignature(ua), null);
+  assert.ok(!humanEventSQL().includes('\\') && humanEventSQL().split("'").length === 3);
   assert.throws(() => humanEventSQL('x; DROP TABLE y'));
   assert.ok(humanEventSQL('events.user_agent').startsWith('NOT match(lower(events.user_agent)'));
   assert.throws(() => humanEventSQL('events.user_agent OR 1'));
@@ -28,7 +69,7 @@ test('bot GET/POST bodies never reach capture/replay; healthy browsers retain th
   t.after(async () => { await listener.close(); await rm(logDir,{recursive:true,force:true}); });
   const url = `http://127.0.0.1:${listener.server.address().port}`;
   const probes = await verifyEnforcement(probeRequest, url);
-  assert.equal(probes.blocked_probes, BOT_SIGNATURES.length*2);
+  assert.equal(probes.blocked_probes, (BOT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length)*2);
   for (const host of ['cdn.rktad.com','fortnum.leadpipe.com']) {
     const response = await probeRequest(url+'/id?private-query=secret', { method:'POST', headers:{Host:host,'User-Agent':'OAI-SearchBot/1.0'}, body:'private-email-hash-secret' });
     assert.equal(response.status,403);assert.equal(await response.text(),'');
@@ -36,7 +77,8 @@ test('bot GET/POST bodies never reach capture/replay; healthy browsers retain th
   await listener.writer.close();
   const records=(await Promise.all((await readdir(logDir)).map(f=>readFile(path.join(logDir,f),'utf8')))).join('').trim().split('\n').map(JSON.parse);
   const blocked=records.filter(r=>r.event==='bot_blocked');
-  assert.equal(blocked.length, BOT_SIGNATURES.length*2+2);
+  assert.equal(blocked.length, (BOT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length)*2+2);
+  assert.equal(blocked.filter(r => r.bot_signature.startsWith('Network:')).length, NETWORK_PROBES.length*2);
   assert.ok(!JSON.stringify(blocked).includes('secret'));
   for(const record of blocked) for(const transform of [rawRow,organizedRow,payloadRow]) assert.equal(transform(record),null);
   assert.equal(records.filter(r=>r.event!=='bot_blocked').length,2);
@@ -49,4 +91,48 @@ test('hourly checks fail closed on ineffective blocking and queue unknown UAs wi
   }});
   assert.equal(result.candidates_for_review.length,1);
   assert.ok(!result.signatures.includes('UnreviewedNewBot'));
+});
+
+test('behaviour-proven networks are blocked by label; neighbours and other Meta ranges are not', () => {
+  for (const [ip, label] of [['222.141.5.20','cn-scanner-farm'], ['43.173.180.9','sg-scanner-farm'], ['161.120.188.250','sg-scanner-farm'],
+    ['2a03:2880:f812:d::1','meta-crawler'], ['199.127.148.131','iqor-monitor'], ['216.198.18.183','spacewell-burst'],
+    ['205.169.39.58','hintless-multisite-chrome'], ['34.123.170.104','hintless-multisite-chrome']]) assert.equal(blockedNetwork(ip), label);
+  for (const ip of ['222.141.6.1', '161.120.176.1', '2a03:2880:ff::1', '2a03:2880:31ff::5', '199.127.146.20', '216.198.18.17',
+    '74.125.217.35', '46.205.196.108', '8.8.8.8', '', 'not-an-ip', undefined, '1.2.3.4, 5.6.7.8']) assert.equal(blockedNetwork(ip), null);
+  assert.ok(BLOCKED_NETWORKS.every(n => n.cidrs.length > 0));
+});
+
+test('reload limiter blocks only a sustained loop of one site from one IP, then for 24 hours', () => {
+  let t = Date.UTC(2026, 11, 9, 12, 0, 0);
+  const limiter = new ReloadLimiter({ now: () => t });
+  for (let i = 0; i < 1000; i++) assert.equal(limiter.hit('154.7.70.236', 'example.com'), false);
+  assert.equal(limiter.hit('154.7.70.236', 'other.example'), false); // another site from the same IP
+  assert.equal(limiter.hit('10.0.0.1', 'example.com'), false);      // another IP on the same site
+  assert.equal(limiter.hit('154.7.70.236', 'example.com'), true);    // load 1,001 within the hour
+  t += 23 * 3600000; assert.equal(limiter.hit('154.7.70.236', 'example.com'), true);
+  t += 2 * 3600000; assert.equal(limiter.hit('154.7.70.236', 'example.com'), false); // penalty over, counting restarts
+  // A steady human-busy office (620/hour, every hour) is never blocked: the window slides.
+  const office = new ReloadLimiter({ now: () => t });
+  for (let h = 0; h < 30; h++) for (let i = 0; i < 620; i++) { t += 3600000 / 620; assert.equal(office.hit('208.67.156.34', 'iqor.example'), false); }
+  assert.equal(new ReloadLimiter().hit(null, 'x'), false); // no client IP: never limited
+});
+
+test('capture refuses listed networks and sustained reload loops, and records no IP', async t => {
+  const logDir = await mkdtemp(path.join(os.tmpdir(),'bot-net-'));
+  const listener = await createListener({ logDir, logMaxBytes:1048576, maxBodyBytes:1048576, responseMode:'pixel', pixelGeoAllow:['US'], reloadLimit:{ limit:3 } });
+  await new Promise(resolve => listener.server.listen(0,'127.0.0.1',resolve));
+  t.after(async () => { await listener.close(); await rm(logDir,{recursive:true,force:true}); });
+  const url = `http://127.0.0.1:${listener.server.address().port}/sync/resolve`;
+  const browser = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+  const get = async (ip, referer) => (await probeRequest(url, { headers: { Host:'cdn.rktad.com', 'User-Agent':browser, 'CF-IPCountry':'US', 'CF-Connecting-IP':ip, ...(referer ? { Referer: referer } : {}) } })).status;
+  assert.equal(await get('222.141.5.9'), 403);
+  assert.equal(await get('198.51.100.7'), 200);
+  for (let i = 0; i < 3; i++) assert.equal(await get('198.51.100.8', 'https://shop.example/p'), 200);
+  assert.equal(await get('198.51.100.8', 'https://shop.example/other'), 403);
+  assert.equal(await get('198.51.100.8', 'https://another.example/'), 200);
+  await listener.writer.close();
+  const text = (await Promise.all((await readdir(logDir)).map(f=>readFile(path.join(logDir,f),'utf8')))).join('');
+  const blocked = text.trim().split('\n').map(JSON.parse).filter(r => r.event === 'bot_blocked');
+  assert.deepEqual(blocked.map(r => r.bot_signature).sort(), ['Network:cn-scanner-farm', 'ReloadLimit']);
+  for (const record of blocked) assert.ok(!JSON.stringify(record).includes('198.51.100') && !JSON.stringify(record).includes('222.141'));
 });
