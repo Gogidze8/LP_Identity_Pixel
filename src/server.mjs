@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ChSink } from './ch-sink.mjs';
 import { botSignature, isIdentityPath, BOT_POLICY_VERSION } from './bot-policy.mjs';
-import { blockedNetwork, ReloadLimiter } from './bot-networks.mjs';
+import { blockedNetwork, headerShape, ReloadLimiter } from './bot-networks.mjs';
 
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_DIR = path.resolve(SOURCE_DIR, '..');
@@ -370,8 +370,13 @@ export async function createListener(config = readConfig()) {
         const clientIp = headerValue(request, 'cf-connecting-ip');
         const network = blockedNetwork(clientIp);
         if (network) signature = `Network:${network}`;
-        else if (request.method === 'GET' && pathname === '/sync/resolve'
-          && reloadLimiter.hit(clientIp, refererHost(headerValue(request, 'referer')))) signature = 'ReloadLimit';
+        else if (request.method === 'GET' && pathname === '/sync/resolve') {
+          const shape = headerShape({ userAgent: headerValue(request, 'user-agent'), accept: headerValue(request, 'accept'),
+            secFetchSite: headerValue(request, 'sec-fetch-site'), secChUa: headerValue(request, 'sec-ch-ua'),
+            referer: headerValue(request, 'referer') });
+          if (shape) signature = `Headers:${shape}`;
+          else if (reloadLimiter.hit(clientIp, refererHost(headerValue(request, 'referer')))) signature = 'ReloadLimit';
+        }
       }
       if (signature) {
         request.resume();

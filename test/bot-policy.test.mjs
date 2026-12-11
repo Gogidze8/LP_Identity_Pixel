@@ -7,8 +7,8 @@ import http from 'node:http';
 import { BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, botSignature, humanEventSQL } from '../src/bot-policy.mjs';
 import { createListener } from '../src/server.mjs';
 import { rawRow, organizedRow, payloadRow } from '../src/transform.mjs';
-import { verifyEnforcement, audit, probeRequest, NETWORK_PROBES } from '../scripts/bot-guard.mjs';
-import { blockedNetwork, ReloadLimiter, BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
+import { verifyEnforcement, audit, probeRequest, NETWORK_PROBES, HEADER_PROBES } from '../scripts/bot-guard.mjs';
+import { blockedNetwork, headerShape, ReloadLimiter, BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
 
 test('only reviewed complete automation tokens match; ordinary browser/device names stay allowed', () => {
   for (const token of BOT_SIGNATURES) {
@@ -69,7 +69,7 @@ test('bot GET/POST bodies never reach capture/replay; healthy browsers retain th
   t.after(async () => { await listener.close(); await rm(logDir,{recursive:true,force:true}); });
   const url = `http://127.0.0.1:${listener.server.address().port}`;
   const probes = await verifyEnforcement(probeRequest, url);
-  assert.equal(probes.blocked_probes, (BOT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length)*2);
+  assert.equal(probes.blocked_probes, (BOT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length+HEADER_PROBES.length)*2);
   for (const host of ['cdn.rktad.com','fortnum.leadpipe.com']) {
     const response = await probeRequest(url+'/id?private-query=secret', { method:'POST', headers:{Host:host,'User-Agent':'OAI-SearchBot/1.0'}, body:'private-email-hash-secret' });
     assert.equal(response.status,403);assert.equal(await response.text(),'');
@@ -77,8 +77,9 @@ test('bot GET/POST bodies never reach capture/replay; healthy browsers retain th
   await listener.writer.close();
   const records=(await Promise.all((await readdir(logDir)).map(f=>readFile(path.join(logDir,f),'utf8')))).join('').trim().split('\n').map(JSON.parse);
   const blocked=records.filter(r=>r.event==='bot_blocked');
-  assert.equal(blocked.length, (BOT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length)*2+2);
+  assert.equal(blocked.length, (BOT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length+HEADER_PROBES.length)*2+2);
   assert.equal(blocked.filter(r => r.bot_signature.startsWith('Network:')).length, NETWORK_PROBES.length*2);
+  assert.equal(blocked.filter(r => r.bot_signature.startsWith('Headers:')).length, HEADER_PROBES.length*2);
   assert.ok(!JSON.stringify(blocked).includes('secret'));
   for(const record of blocked) for(const transform of [rawRow,organizedRow,payloadRow]) assert.equal(transform(record),null);
   assert.equal(records.filter(r=>r.event!=='bot_blocked').length,2);
@@ -96,9 +97,10 @@ test('hourly checks fail closed on ineffective blocking and queue unknown UAs wi
 test('behaviour-proven networks are blocked by label; neighbours and other Meta ranges are not', () => {
   for (const [ip, label] of [['222.141.5.20','cn-scanner-farm'], ['43.173.180.9','sg-scanner-farm'], ['161.120.188.250','sg-scanner-farm'],
     ['2a03:2880:f812:d::1','meta-crawler'], ['199.127.148.131','iqor-monitor'], ['216.198.18.183','spacewell-burst'],
-    ['205.169.39.58','hintless-multisite-chrome'], ['34.123.170.104','hintless-multisite-chrome']]) assert.equal(blockedNetwork(ip), label);
+    ['205.169.39.58','hintless-multisite-chrome'], ['34.123.170.104','hintless-multisite-chrome'],
+    ['202.46.61.7','cn-scanner-farm-2'], ['202.46.62.250','cn-scanner-farm-2']]) assert.equal(blockedNetwork(ip), label);
   for (const ip of ['222.141.6.1', '161.120.176.1', '2a03:2880:ff::1', '2a03:2880:31ff::5', '199.127.146.20', '216.198.18.17',
-    '74.125.217.35', '46.205.196.108', '8.8.8.8', '', 'not-an-ip', undefined, '1.2.3.4, 5.6.7.8']) assert.equal(blockedNetwork(ip), null);
+    '74.125.217.35', '46.205.196.108', '8.8.8.8', '202.46.60.1', '202.46.63.1', '', 'not-an-ip', undefined, '1.2.3.4, 5.6.7.8']) assert.equal(blockedNetwork(ip), null);
   assert.ok(BLOCKED_NETWORKS.every(n => n.cidrs.length > 0));
 });
 
@@ -135,4 +137,53 @@ test('capture refuses listed networks and sustained reload loops, and records no
   const blocked = text.trim().split('\n').map(JSON.parse).filter(r => r.event === 'bot_blocked');
   assert.deepEqual(blocked.map(r => r.bot_signature).sort(), ['Network:cn-scanner-farm', 'ReloadLimit']);
   for (const record of blocked) assert.ok(!JSON.stringify(record).includes('198.51.100') && !JSON.stringify(record).includes('222.141'));
+});
+
+test('request-shape rules match only the reviewed scraper shapes; real browsers and other paths pass', async t => {
+  const chrome = v => `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v} Safari/537.36`;
+  const page = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7';
+  const hints = '"Chromium";v="154", "Google Chrome";v="154", "Not-A.Brand";v="99"';
+  // Blocked shapes, as observed.
+  assert.equal(headerShape({ userAgent: chrome('154.0.0.0'), accept: page, secChUa: hints, referer: 'https://fabricdepot.com/' }), 'script-scraper');
+  assert.equal(headerShape({ userAgent: chrome('130.0.0.0'), accept: page }), 'script-scraper');
+  assert.equal(headerShape({ userAgent: chrome('139.0.7258.139'), accept: '*/*' }), 'renderer-139');
+  // Real browsers: script loads with Sec-Fetch, page-style Accept with Sec-Fetch (iOS/iframes),
+  // old Safari without Sec-Fetch, Firefox, a missing Accept, Chrome 139 with hints or a Referer.
+  for (const h of [
+    { userAgent: chrome('158.0.0.0'), accept: '*/*', secFetchSite: 'cross-site', secChUa: hints, referer: 'https://shop.example/' },
+    { userAgent: chrome('158.0.0.0'), accept: page, secFetchSite: 'cross-site', secChUa: hints },
+    { userAgent: chrome('158.0.0.0'), accept: page, secFetchSite: '', secChUa: hints },
+    { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6 Mobile/15E148 Safari/604.1', accept: page },
+    { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/158.0.0.0 Mobile/15E148 Safari/604.1', accept: page },
+    { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0', accept: page },
+    { userAgent: chrome('79.0.3945.130'), accept: page },
+    { userAgent: chrome('158.0.0.0') },
+    { userAgent: chrome('139.0.7258.139'), secChUa: '"Chromium";v="139"' },
+    { userAgent: chrome('139.0.7258.139'), referer: 'https://shop.example/' },
+    { userAgent: chrome('139.0.7258.1390') }, {}, { userAgent: null, accept: null },
+  ]) assert.equal(headerShape(h), null, JSON.stringify(h));
+
+  const logDir = await mkdtemp(path.join(os.tmpdir(),'bot-shape-'));
+  const listener = await createListener({ logDir, logMaxBytes:1048576, maxBodyBytes:1048576, responseMode:'pixel', pixelGeoAllow:['US'] });
+  await new Promise(resolve => listener.server.listen(0,'127.0.0.1',resolve));
+  t.after(async () => { await listener.close(); await rm(logDir,{recursive:true,force:true}); });
+  const base = `http://127.0.0.1:${listener.server.address().port}`;
+  const send = async (route, headers, method = 'GET', body) =>
+    (await probeRequest(base + route, { method, body, headers: { Host:'cdn.rktad.com', 'CF-IPCountry':'US', 'CF-Connecting-IP':'198.51.100.9', ...headers } })).status;
+  assert.equal(await send('/sync/resolve', { 'User-Agent': chrome('154.0.0.0'), Accept: page }), 403);
+  assert.equal(await send('/sync/resolve', { 'User-Agent': chrome('139.0.7258.139') }), 403);
+  // Same IP, real browser headers: allowed. Other identity paths are not judged by shape.
+  assert.equal(await send('/sync/resolve', { 'User-Agent': chrome('154.0.0.0'), Accept: '*/*', 'Sec-Fetch-Site': 'cross-site', 'sec-ch-ua': hints }), 200);
+  assert.notEqual(await send('/id', { 'User-Agent': chrome('154.0.0.0'), Accept: page }, 'POST', '{}'), 403);
+  await listener.writer.close();
+  const text = (await Promise.all((await readdir(logDir)).map(f=>readFile(path.join(logDir,f),'utf8')))).join('');
+  const blocked = text.trim().split('\n').map(JSON.parse).filter(r => r.event === 'bot_blocked');
+  assert.deepEqual(blocked.map(r => r.bot_signature).sort(), ['Headers:renderer-139', 'Headers:script-scraper']);
+  assert.ok(!text.split('\n').filter(l => l.includes('bot_blocked')).join('').includes('198.51.100'));
+});
+
+test('v5 tokens block the reviewed self-declared agents', () => {
+  assert.equal(botSignature('CodeStringers-research'), 'CodeStringers-research');
+  assert.equal(botSignature('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 SendsitiveBot/1.0 (+https://www.example)'), 'SendsitiveBot');
+  assert.equal(botSignature('Mozilla/5.0 CodeStringers-researcher/2'), null);
 });

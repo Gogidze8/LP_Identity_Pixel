@@ -26,6 +26,8 @@ export const BLOCKED_NETWORKS = Object.freeze([
     cidrs: ['199.127.146.19/32', '199.127.148.131/32', '4.37.54.204/32', '135.84.185.217/32', '50.31.223.18/32'] },
   { label: 'spacewell-burst', // ~900 loads/hour each, one Chrome 114 agent, no client hints
     cidrs: ['216.198.18.16/32', '216.198.18.147/32', '216.198.18.183/32'] },
+  { label: 'cn-scanner-farm-2', // v5: 200 IPs, one Chrome 133 build, no hints/Sec-Fetch, ~20 sites, 150/168 hours; 30 days: 11,312 loads, 0 posts, 0 identities
+    cidrs: ['202.46.61.0/24', '202.46.62.0/24'] },
   { label: 'hintless-multisite-chrome', // desktop "Chrome" that never sends client hints (real Chrome always does), >=30 loads, >=10 different sites in 7 days
     cidrs: [
       '3.219.78.151/32', '3.231.237.226/32', '34.9.68.172/32',
@@ -74,6 +76,38 @@ export function blockedNetwork(ip) {
   if (!version) return null;
   const type = version === 6 ? 'ipv6' : 'ipv4';
   for (const { label, list } of lists) if (list.check(address, type)) return label;
+  return null;
+}
+
+// Request shapes that no real browser sends for the pixel script, reviewed 2026-12-10 over
+// all retained capture data (Nov 10 - Dec 10). Applied to GET /sync/resolve only: the rule
+// judges the request, not the address, so a real browser behind the same IP still passes.
+// A missing header alone is never enough; each rule is a combination with zero or near-zero
+// identity yield. Values are compared as capture receives them (Caddy passes them unchanged).
+export const HEADER_RULES = Object.freeze([
+  { label: 'script-scraper',
+    // Chrome-family UA fetching the script with a page-navigation Accept and no Sec-Fetch-Site
+    // (Chrome >= 76 always sends it over HTTPS). 30 days: 451k loads, 197k IPs, 284,936 IP+UA
+    // pairs that only ever sent this shape, 2 of them ever identified; 0.07% ever posted.
+    test: h => chromeMajor(h.userAgent) >= 80 && !/iPhone|iPad/.test(h.userAgent)
+      && h.secFetchSite === null && h.accept.startsWith('text/html') },
+  { label: 'renderer-139',
+    // One exact Chrome build with no client hints, no Sec-Fetch and never a Referer (GCP and
+    // others). 30 days: 3,133 loads, 685 IPs, 0 identities.
+    test: h => / Chrome\/139\.0\.7258\.139 /.test(h.userAgent) && !h.secChUa && h.secFetchSite === null && !h.referer },
+]);
+
+function chromeMajor(userAgent) {
+  const match = /Chrome\/(\d+)/.exec(userAgent);
+  return match ? Number(match[1]) : 0;
+}
+
+// secFetchSite: null when the header is absent (an empty value still counts as sent).
+export function headerShape({ userAgent, accept, secFetchSite = null, secChUa, referer } = {}) {
+  const text = value => (typeof value === 'string' ? value : '');
+  const h = { userAgent: text(userAgent), accept: text(accept), secChUa: text(secChUa), referer: text(referer),
+    secFetchSite: typeof secFetchSite === 'string' ? secFetchSite : null };
+  for (const rule of HEADER_RULES) if (rule.test(h)) return rule.label;
   return null;
 }
 

@@ -1,3 +1,39 @@
+December 10, 15:05-15:09 UTC — Policy v5: scraper request shapes, a second CN scanner farm, two agents.
+
+Requested by the owner: "block clear scrapers with no identity or bots". Every rule was checked
+against all retained data (raw_requests from Nov 10, payloads from Nov 8) for identity yield.
+  Headers:script-scraper  GET /sync/resolve, Chrome-family UA (Chrome>=80, not iOS), Accept
+                          text/html... (page navigation) and no Sec-Fetch-Site. ~10.3k loads/day
+                          from rotating IPs (BR/US/SG/HK/AR), 134 sites. 30 days: 284,936 IP+UA
+                          pairs only ever sent this shape; 2 of them were ever identified.
+  Headers:renderer-139    exactly Chrome/139.0.7258.139, no client hints, no Sec-Fetch, no Referer.
+                          30 days: 3,133 loads, 685 IPs, 0 identities.
+  Network:cn-scanner-farm-2  202.46.61.0/24, 202.46.62.0/24. 30 days: 11,312 loads, 0 posts, 0 ids.
+  Tokens CodeStringers-research (0 identities), SendsitiveBot (1 identity in 28 days).
+Shape rules judge the request, not the IP: a real browser on the same address passes. The JS
+rules were replayed over 24 h of live GETs before rollout: 10,259 + 349 blocked, 0 identified;
+224,742 normal loads passed. NOT blocked (identities found): Chrome 133.0.6943.141 without hints
+on residential IPs (24 real identities), and "desktop Chrome without hints and Sec-Fetch" in
+general (51 identified pairs). Existing results/feed rows are untouched.
+
+Images (worker unchanged on 1.2.8-botpolicy3; it keeps the v3 token list, and capture now refuses
+the two new agents so no new observations of them arrive):
+  capture   identity-pixel/app:1.3.4-botpolicy5  sha256:042184ba329f0388c800c3273493c9c3e549798da25b9901efd7aaafd0f11c68
+            = 1.3.3-botpolicy4 + src/bot-policy.mjs, src/bot-networks.mjs, src/server.mjs, scripts/bot-guard.mjs
+  bot-guard identity-pixel/app:1.1.4-botpolicy5  sha256:3fb8b8e27510baf719c15e46b5a27a070c3df7306beaf25a2838c0902617f75f
+            = 1.1.3-botpolicy4 + src/bot-policy.mjs, src/bot-networks.mjs, scripts/bot-guard.mjs
+Per-file image diffs confirm only those files changed. Tests 189/189 locally; capture image
+187/189 (same 2 failures as v4); bot-guard image adds one failure, the new capture-level test,
+because it carries an older server.mjs it never runs (its pure rule assertions pass).
+bot-guard now probes each shape rule too: 432 probes. Rollout: candidate healthy 15:05:18 and
+verified (432 blocked, 2 controls, realistic Chrome 200); edge to candidate 15:06:36 (Caddy
+admin /load); capture recreated 15:06:58-15:08:06 and verified; edge back to deploy/Caddyfile
+15:08:15; candidate exit 0, removed, journal logs/requests-20261210T150519033Z-7-1.jsonl kept
+and ingested; bot-guard 15:08:44 (432 blocked, 0 candidates). Edge 15:05-15:11: no 5xx. First
+minutes: real script-scraper and cn-scanner-farm-2 traffic refused. Worker caught up throughout.
+Rollback: migration/bot-policy-v5-20261210/compose-before.yaml (+ before/ sources), same
+candidate-and-edge swap. Evidence: migration/bot-policy-v5-20261210/. No readiness marker.
+
 December 9, 14:19-14:20 UTC — Policy v4: behaviour-proven automation networks and a reload-loop limit.
 
 Requested by the owner after a per-IP behaviour review: block what is certainly not human.

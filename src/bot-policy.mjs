@@ -1,7 +1,8 @@
 // Reviewed self-declared automation only. Never infer a bot from country, IP,
 // browser version, missing hints, high volume, or the bare substring "bot".
 // v4 adds behaviour-proven networks and the reload limit (src/bot-networks.mjs).
-export const BOT_POLICY_VERSION = 'automation-20261209-v4';
+// v5 adds a network, two request-shape rules (src/bot-networks.mjs) and two tokens.
+export const BOT_POLICY_VERSION = 'automation-20261210-v5';
 export const BOT_SIGNATURES = Object.freeze([
   'AmazonSelectionExplorerBot', 'OAI-SearchBot', 'OAI-AdsBot', 'GPTBot',
   'ChatGPT-User', 'YelpBot', 'LinkedInBot', 'FackleBot', 'HeadlessChrome',
@@ -63,6 +64,8 @@ export const BOT_SIGNATURES = Object.freeze([
   'KatalysUrlChecker', 'FAIR-research', 'ContentAnalyzer', 'WaymarkIntelligenceResearchPilot',
   'StartupEventResearch', 'TulimoaCheck', 'NomansiteScanner', 'WCD-DesignerEnricher',
   'SoftThinkSiteIndex', 'public research',
+  // v5, from bot-guard review candidates Dec 9-10 (self-declared research agent and bot):
+  'CodeStringers-research', 'SendsitiveBot',
 ]);
 // Whole User-Agents (compared after trimming, case-insensitive) that no browser sends.
 // The empty string covers a missing or blank header. Kept exact because these words

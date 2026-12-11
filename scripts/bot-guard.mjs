@@ -8,6 +8,15 @@ import { BOT_POLICY_VERSION, BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, humanEventSQ
 import { BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
 // One address inside each listed network, with an ordinary browser agent.
 export const NETWORK_PROBES = BLOCKED_NETWORKS.map(n => n.cidrs[0].split('/')[0].replace(/::$/, '::1').replace(/\.0$/, '.1'));
+// One request per request-shape rule (src/bot-networks.mjs HEADER_RULES), from no listed network.
+export const HEADER_PROBES = Object.freeze([
+  { label: 'script-scraper', headers: {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'sec-ch-ua': '"Chromium";v="154"',
+    Referer: 'https://probe.invalid/' } },
+  { label: 'renderer-139', headers: {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.7258.139 Safari/537.36' } },
+]);
 
 const DIRECTORY = process.env.BOT_GUARD_STATE_DIR || '/app/bot-state';
 const HOSTS = ['cdn.rktad.com', 'fortnum.leadpipe.com'];
@@ -53,6 +62,15 @@ export async function verifyEnforcement(fetchImpl = probeRequest, url = 'http://
       });
       await response.arrayBuffer();
       if (response.status !== 403) throw new Error('Blocked network enforcement probe failed');
+      blocked++;
+    }
+    for (const probe of HEADER_PROBES) {
+      const response = await fetchImpl(`${url}/sync/resolve`, {
+        headers: { Host: host, 'CF-IPCountry': 'US', ...probe.headers },
+        signal: AbortSignal.timeout(5000), redirect: 'manual',
+      });
+      await response.arrayBuffer();
+      if (response.status !== 403) throw new Error('Request-shape enforcement probe failed');
       blocked++;
     }
     const response = await fetchImpl(`${url}/sync/resolve`, {

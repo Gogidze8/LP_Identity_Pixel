@@ -1,9 +1,10 @@
 # Identity bot protection
 
 Deployed November 11, 2026; extended December 9, 2026. Current policy:
-`automation-20261209-v4`: 199 User-Agent tokens plus 6 exact User-Agents (v3), plus
-behaviour-proven networks and a reload-loop limit in `src/bot-networks.mjs` (v4). See "December 9, 2026
-extension" below for what changed and what is NOT yet done at Cloudflare.
+`automation-20261210-v5`: 201 User-Agent tokens plus 6 exact User-Agents, plus
+behaviour-proven networks, two request-shape rules and a reload-loop limit in
+`src/bot-networks.mjs`. See the dated extensions below for what changed and what is
+NOT yet done at Cloudflare.
 This is a conservative exclusion policy, not a measured 99.9% bot classifier.
 User-Agent signatures are self-declared and spoofable; disguised automation can
 pass. No country, shared IP, traffic-volume, or generic `bot` substring alone is used
@@ -114,6 +115,31 @@ Audit records carry the label (`Network:<label>` or `ReloadLimit`), never the IP
 Listed IPs are a snapshot: cloud addresses rotate, so re-run the per-IP review
 (queries in the December 9 14:19 UTC DEPLOYMENT.txt entry's evidence) rather than
 growing the list by hand. Never list an IP for country, ISP or volume alone.
+
+## December 10, 2026 extension (policy v5): request shapes, one network, two tokens
+
+Owner request: block clear scrapers that produce no identities, and bots. Each rule was
+checked against all retained capture data (Nov 10 - Dec 10) for identity yield, then
+the JS rule itself was replayed over 24 hours of live requests (0 identities blocked).
+
+- Request-shape rules, GET /sync/resolve only (`HEADER_RULES`, audit `Headers:<label>`).
+  They judge the request, not the address: a real browser on the same IP passes.
+  - `script-scraper`: Chrome-family UA (Chrome >= 80, not iOS), page-navigation
+    `Accept: text/html...` and no `Sec-Fetch-Site`. Real Chrome sends `Sec-Fetch-*`
+    on every HTTPS request. 30 days: 451k loads, 197k rotating IPs, 134+ sites; of
+    284,936 IP+UA pairs that only ever sent this shape, 0.07% posted and 2 identified.
+  - `renderer-139`: exactly `Chrome/139.0.7258.139` with no client hints, no
+    Sec-Fetch and no Referer (GCP and others). 30 days: 3,133 loads, 685 IPs, 0 identities.
+- Network `cn-scanner-farm-2`: 202.46.61.0/24 and 202.46.62.0/24 (one Chrome 133 build,
+  no hints, round the clock). 30 days: 11,312 loads, 0 posts, 0 identities.
+- Tokens `CodeStringers-research` (335 requests in one burst, 0 identities) and
+  `SendsitiveBot` (self-declared; 1 identity in 28 days) from bot-guard review.
+
+Deliberately NOT blocked: the same Chrome 133.0.6943.141 build without hints on
+residential IPs (24 distinct real identities on fashionfabricsclub.com), and the
+general "desktop Chrome without hints and Sec-Fetch" shape (51 identified pairs).
+A missing header alone is never a rule. The worker keeps the v3/v4 token list
+(capture refuses the two new agents, so no new observations of them arrive).
 
 ## Evidence and remaining limits
 
