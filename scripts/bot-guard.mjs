@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { atomicState } from '../src/identity-checkpoint.mjs';
+import { atomicObservation, atomicState } from '../src/identity-checkpoint.mjs';
 import { BOT_POLICY_VERSION, BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, humanEventSQL } from '../src/bot-policy.mjs';
 import { BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
 // One address inside each listed network, with an ordinary browser agent.
@@ -119,14 +119,16 @@ export async function main(mode = process.argv[2] || 'daemon') {
   await mkdir(DIRECTORY, { recursive: true, mode: 0o700 });
   const state = { started_at: new Date().toISOString() };
   let writes = Promise.resolve();
-  const persist = () => {
+  const persist = (write = atomicState) => {
     const snapshot = { ...state, heartbeat: new Date().toISOString() };
-    writes = writes.then(() => atomicState(file, snapshot));
+    writes = writes.then(() => write(file, snapshot));
     return writes;
   };
   const controller = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => controller.abort());
-  const heartbeat = setInterval(() => persist().catch(() => controller.abort()), 15000);
+  // Only the periodic heartbeat is disposable. Keep audit outcomes and reports
+  // durable, and use the same queue so an old heartbeat cannot replace a failure.
+  const heartbeat = setInterval(() => persist(atomicObservation).catch(() => controller.abort()), 15000);
   try {
     do {
       const started = Date.now();

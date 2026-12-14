@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { runBackfill } from './identity-backfill.mjs';
+import { createDailyPairs, dailyProfileScope, dailyProfileSources, lookupDailyProfiles } from './daily-profile-pairs.mjs';
 import { atomicObservation, runCheckpointed, utcTime } from './identity-checkpoint.mjs';
 import { changedResults, createFeedPublisher, publicationTime, resolutionRevision } from './identity-change-feed.mjs';
 import {
@@ -296,6 +297,9 @@ function candidateCorrelationKey(candidate) {
 export async function lookupEventMetadata(candidates, config) {
   const correlationKeys = [...new Set(candidates.map(candidateCorrelationKey))];
   if (!correlationKeys.length) return new Map();
+  // Keep the exact key test ahead of the user-agent regex. The all-history
+  // view pushes these filters into both MergeTree branches. Reordering them
+  // can run the regex on millions of unrelated events for each batch.
   const query = `
 SELECT
     correlation_key,
@@ -319,6 +323,7 @@ SELECT
 FROM pixel_identity.rktad_sync_hit_events_all AS events
 WHERE correlation_key IN (${correlationKeys.map(quoteString).join(',')}) AND ${humanEventSQL('events.user_agent')}
 GROUP BY correlation_key
+SETTINGS move_primary_key_columns_to_end_of_prewhere=0, allow_reorder_prewhere_conditions=0
 FORMAT JSONEachRow`;
   const metadata = new Map();
   for await (const row of sourceRows(query, config)) metadata.set(row.correlation_key, row);
@@ -375,7 +380,7 @@ async function validateRegistryMetadata(registry, config) {
   }
 }
 
-export async function getExisting(candidates, config, queryRows = hostRows) {
+export async function getExisting(candidates, config, queryRows = hostRows, options = {}) {
   if (!candidates.length) return new Map();
   // Both predicates select replacement keys, retaining all competing versions.
   // Check status/cache first; full decisions are hydrated only when necessary.
@@ -385,7 +390,9 @@ export async function getExisting(candidates, config, queryRows = hostRows) {
     PREWHERE source = 'rktad'
       AND source_result_id IN (${candidates.map((candidate) => quoteString(candidate.sourceResultId)).join(',')})`, config);
   const result = new Map(rows.map((row) => [row.source_result_id, row]));
-  if (config.changeFeedEnabled) {
+  // Forced rechecks never use the prior check time or revision in shouldSkip.
+  // Keep the latest result/version read and all new check acknowledgements.
+  if (config.changeFeedEnabled && !options.refreshUnmatched && !options.refresh) {
     const checks = await queryRows(`SELECT source_result_id, checked_at, reference_revision
       FROM pixel.identity_resolution_checks_v1 FINAL
       PREWHERE source='rktad' AND source_result_id IN (${candidates.map(candidate => quoteString(candidate.sourceResultId)).join(',')})`, config);
@@ -517,7 +524,7 @@ const FLAT_FIELDS = [
   'company_state', 'company_zip_code', 'company_country',
 ];
 
-export async function lookupPrimary(hashes, source, config, queryRows = hostRows) {
+export async function lookupPrimary(hashes, source, config, queryRows = hostRows, duplicates = null) {
   if (!hashes.length || !source) return new Map();
   // Keep the UInt64 key in ClickHouse. JSON numbers can exceed JavaScript's
   // exact integer range and silently turn a valid primary-key lookup into a miss.
@@ -529,15 +536,22 @@ export async function lookupPrimary(hashes, source, config, queryRows = hostRows
       AND ${source.hash_column} IN (${hashes.map(quoteString).join(',')})
       AND is_best_profile_for_hem = 1
     ORDER BY ${source.hash_column}, updated_at DESC
-    LIMIT 1 BY ${source.hash_column}`, config);
-  for (const row of rows) row._source_name = source.source_name;
-  return new Map(rows.map((row) => [normalizeHash('sha256', row.hem), row]));
+    LIMIT ${duplicates ? 2 : 1} BY ${source.hash_column}`, config);
+  // The first row is the original latest best match. An optional second row
+  // only tells the daily slice that this key is unsafe to reuse.
+  const result = new Map();
+  for (const row of rows) {
+    const key = normalizeHash('sha256', row.hem);
+    if (duplicates && result.has(key)) { duplicates.add(key); continue; }
+    row._source_name = source.source_name;
+    result.set(key, row);
+  }
+  return result;
 }
 
-// Only an independently proven absence from BOTH profile sources may avoid a
-// graph lookup, and only for this immutable recovery target/reference revision.
-// Keep canonical hashes intact: email fallbacks still need them. Live/daily work
-// and explicit refresh always query the graph, including newly imported data.
+// This table is only for the immutable recovery target and reference revision.
+// The daily path has its own live generation checks. Keep canonical hashes
+// intact for email fallbacks, including new verified imports.
 export async function graphLookupHashes(hashes, options, config, queryRows = hostRows) {
   if (!hashes.length || options.refresh || !options.backfill
       || options.backfillSource !== 'results' || !config.backfillGraphMissTable
@@ -560,14 +574,20 @@ export async function graphLookupHashes(hashes, options, config, queryRows = hos
   return hashes.filter(hash => !provenAbsent.has(hash));
 }
 
-async function lookupFlat(hashes, source, config) {
+async function lookupFlat(hashes, source, config, duplicates = null) {
   if (!hashes.length || !source) return new Map();
   const table = `${source.database_name}.${source.table_name}`;
   const rows = await hostRows(`
     SELECT ${FLAT_FIELDS.join(', ')}
     FROM ${table}
     WHERE ${source.hash_column} IN (${hashes.map(quoteString).join(',')})`, config);
-  return new Map(rows.map((row) => [normalizeHash('sha256', row.sha256_lc_hem), row]));
+  const result = new Map();
+  for (const row of rows) {
+    const key = normalizeHash('sha256', row.sha256_lc_hem);
+    if (result.has(key)) duplicates?.add(key);
+    result.set(key, row);
+  }
+  return result;
 }
 
 async function lookupCompanies(primaryByHash, flatByHash, config) {
@@ -779,7 +799,7 @@ export async function persistResolvedRows(rows, existing, config, options, stats
 }
 
 async function processBatch(batch, registry, config, options, stats) {
-  const existing = await getExisting(batch, config);
+  const existing = await getExisting(batch, config, hostRows, options);
   const candidates = batch.filter((candidate) => !shouldSkip(existing.get(candidate.sourceResultId), options, config));
   stats.skipped += batch.length - candidates.length;
   if (!candidates.length) return;
@@ -805,9 +825,14 @@ async function processBatch(batch, registry, config, options, stats) {
   const graphHashes = await graphLookupHashes(canonicalHashes, options, config);
   const primarySource = registry.find((source) => source.source_role === 'primary');
   const supplementSource = registry.find((source) => source.source_role === 'supplement');
-  const [primaryByHash, flatByHash, tenants, eventMetadata] = await Promise.all([
-    lookupPrimary(graphHashes, primarySource, config),
-    lookupFlat(graphHashes, supplementSource, config),
+  const pairs = dailyProfileScope(options) && dailyProfileSources(primarySource, supplementSource)
+    && config.dailyProfilePairs?.revision === config.referenceRevision
+    ? config.dailyProfilePairs : null;
+  const [[primaryByHash, flatByHash], tenants, eventMetadata] = await Promise.all([
+    lookupDailyProfiles(graphHashes, pairs,
+      () => hostRows('SELECT generation FROM pixel.identity_profile_generation_v1 SETTINGS use_query_cache=0, max_execution_time=5', config),
+      (keys, duplicates) => Promise.all([lookupPrimary(keys, primarySource, config, hostRows, duplicates),
+        lookupFlat(keys, supplementSource, config, duplicates)]), stats),
     lookupTenants(candidates, config),
     lookupEventMetadata(candidates, config),
   ]);
@@ -909,6 +934,9 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     await validateRegistryMetadata(registry, config);
     if (!registry.some((source) => source.source_role === 'primary')) throw new Error('no enabled primary identity source');
     config.referenceRevision = resolutionRevision(config.referenceRevision, registry);
+    if (env.IDENTITY_DAILY_PROFILE_REUSE === '1' && dailyProfileScope(options)) {
+      config.dailyProfilePairs = createDailyPairs(config.referenceRevision);
+    }
     const runRange = async (range = {}) => {
       await publish({ ...range, stats: null }, true);
       const stats = await resolveWindow({ ...options, ...range }, config, registry, { progress: stats => publish({ stats }) });

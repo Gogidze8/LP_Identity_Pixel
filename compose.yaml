@@ -224,7 +224,7 @@ services:
       db-init: {condition: service_completed_successfully}
     logging: *logging
   bot-guard:
-    image: identity-pixel/app:1.1.4-botpolicy5  # 1.1.0-botguard2 plus src/bot-policy.mjs, src/bot-networks.mjs, scripts/bot-guard.mjs
+    image: identity-pixel/app:1.1.5-guard-heartbeat  # v5 policy, atomic observations only for periodic heartbeats
     container_name: identity-pixel-bot-guard
     command: [node, scripts/bot-guard.mjs]
     init: true
@@ -251,7 +251,7 @@ services:
       start_period: 90s
     logging: *logging
   worker:
-    image: identity-pixel/app:1.2.8-botpolicy3  # 1.2.6-publication-alert plus only src/bot-policy.mjs and scripts/bot-guard.mjs
+    image: identity-pixel/app:1.2.13-pair-reuse  # 1.2.8 plus scoped replay and resolver changes
     container_name: identity-pixel-worker
     command: [node, scripts/worker.mjs]
     init: true
@@ -264,6 +264,8 @@ services:
     env_file: ./secrets/worker.env
     environment:
       IDENTITY_REQUIRE_READY: "1"
+      INGEST_STATUS_PREFETCH: "1"
+      IDENTITY_DAILY_PROFILE_REUSE: "1"
       IDENTITY_REFERENCE_REVISION: "f602d2ea17181bd4a0209449f017d1e0704d3c423a52907f6140fa6661834afd"
       IDENTITY_EXTRA_MD5_BRIDGE_TABLE: pixel.identity_verified_md5_lookup_v1
       IDENTITY_HOST_CH_URL: "http://clickhouse:8123/?max_query_size=4194304&max_threads=4&max_memory_usage=17179869184&max_block_size=8192&buffer_size=67108864"

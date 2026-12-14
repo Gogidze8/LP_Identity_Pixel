@@ -235,3 +235,124 @@ test('failed checkpoint save cannot lose an unresolved range or advance durable 
   assert.deepEqual(JSON.parse(await readFile(checkpoint, 'utf8')).files[filename].pending, [{ start: 0, end: Buffer.byteLength(bad) }]);
   assert.equal(client.known.has('good'), true);
 });
+
+const uuid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const done = { raw_done: 1, organized_done: 1, payload_done: 1 };
+
+async function prefetchFixture(t, lines, env = '1') {
+  const dir = await directory(t);
+  const filename = path.join(dir, 'requests-prefetch.jsonl');
+  const checkpoint = path.join(dir, 'checkpoint.json');
+  const rows = lines.map(x => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n');
+  await writeFile(filename, rows.join(''));
+  const opts = parseArgs(['--log-dir', dir, '--all-history', '--checkpoint', checkpoint], { INGEST_STATUS_PREFETCH: env });
+  const ends = rows.map(str => Buffer.byteLength(str));
+  for (let i = 1; i < ends.length; i++) ends[i] += ends[i - 1];
+  const known = new Map(lines.filter(r => r.request_id && r.event !== 'bot_blocked').map(r => [r.request_id, done]));
+  const client = fakeClient(known);
+  const reads = [], saves = [];
+  client.prefetchStatuses = async ids => {
+    reads.push(ids.length);
+    return new Map(ids.filter(id => known.has(id)).map(id => [id, known.get(id)]));
+  };
+  async function save(file, state) {
+    saves.push(structuredClone(state.files[filename]));
+    await writeFile(file, JSON.stringify(state));
+  }
+  const run = (extra = {}) => runIngest(opts, { client, onFailure: async () => {}, persistCheckpoint: save, ...extra });
+  return { client, known, reads, saves, save, run, opts, ends, checkpoint, filename };
+}
+
+test('status prefetch leaves all write batches, flags, holes and durable boundaries unchanged', async t => {
+  const events = Array.from({ length: 2440 }, (_, i) => i % 31 === 0
+    ? { event: 'bot_blocked', request_id: uuid(i) } : record(uuid(i)));
+  events[877] = '{bad';
+  const results = [];
+  for (const enabled of ['0', '1']) {
+    const { client, reads, saves, run, ends, checkpoint: expectedPath } = await prefetchFixture(t, events, enabled);
+    client.known.set(uuid(1234), { ...done, organized_done: 0 });
+    client.known.delete(uuid(1794));
+    const { checkpoint, elapsed_seconds, ...stats } = await run();
+    assert.equal(checkpoint, expectedPath);
+    assert.ok(elapsed_seconds >= 0);
+    assert.deepEqual(reads, enabled === '1' ? [1999] : []);
+    assert.deepEqual(saves.slice(0, 5).map(s => s.offset), [499, 999, 1499, 1999, 2439].map(i => ends[i]));
+    assert.equal(stats.pending_ranges, 1);
+    assert.deepEqual(saves.at(-1).pending, [{ start: ends[876], end: ends[877] }]);
+    const inserts = client.calls.filter(c => c.table);
+    for (const call of inserts) {
+      assert.ok(call.rows.length <= 500);
+      if (call.table.endsWith('ingest_status')) {
+        for (const r of call.rows) assert.equal(r.raw_done * r.payload_done * r.organized_done, 1);
+      }
+    }
+    results.push({ stats, writes: inserts.map(c => [c.table, c.rows.map(r => r.request_id)]) });
+  }
+  assert.deepEqual(results[0], results[1]);
+});
+
+test('incomplete live records are refreshed after prior batch acknowledgement', async t => {
+  const x = await prefetchFixture(t, Array.from({ length: 1000 }, (_, i) => record(uuid(i))));
+  x.known.delete(uuid(876));
+  await x.run({ persistCheckpoint: async (...args) => { await x.save(...args); x.known.set(uuid(876), done); } });
+  assert.deepEqual(x.reads, [1000]);
+  assert.deepEqual(x.client.calls, [{ ids: [uuid(876)] }]);
+  assert.equal(x.saves.length, 2);
+});
+
+test('duplicate or non-UUID keys and small byte budgets use the original status path', async t => {
+  for (const kind of ['repeated', 'legacy', 'small']) {
+    const events = Array.from({ length: 1200 }, (_, i) => record(uuid(i)));
+    if (kind === 'repeated') events[800] = events[10];
+    if (kind === 'legacy') events[400] = record('legacy');
+    const x = await prefetchFixture(t, events);
+    if (kind === 'small') x.opts.batchBytes = x.ends[499];
+    assert.equal((await x.run()).success, true);
+    assert.deepEqual(x.reads, []);
+    assert.ok(x.client.calls.filter(c => c.ids).every(c => c.ids.length <= 500));
+  }
+});
+
+test('prefetch failure or a failed second checkpoint never skips the uncommitted tail', async t => {
+  const x = await prefetchFixture(t, Array.from({ length: 2000 }, (_, i) => record(uuid(i))));
+  const working = x.client.prefetchStatuses;
+  x.client.prefetchStatuses = async () => { throw Error('read timed out'); };
+  await assert.rejects(x.run(), /timed out/);
+  assert.equal(x.saves.length, 0);
+  x.client.prefetchStatuses = working;
+  await assert.rejects(x.run({ persistCheckpoint: async (...args) => {
+    if (x.saves.length) throw Error('second checkpoint failed');
+    await x.save(...args);
+  } }), /second checkpoint/);
+  assert.equal(JSON.parse(await readFile(x.checkpoint)).files[x.filename].offset, x.ends[499]);
+  assert.equal((await x.run()).records, 1500);
+  assert.deepEqual(x.reads, [2000, 1500]);
+  assert.equal(x.saves.at(-1).offset, x.ends.at(-1));
+});
+
+test('time budget stops between 500-record commits even with a larger completed read', async t => {
+  const x = await prefetchFixture(t, Array.from({ length: 2200 }, (_, i) => record(uuid(i))));
+  let clock = 0;
+  const stats = await x.run({ now: () => clock, persistCheckpoint: async (...args) => {
+    await x.save(...args); clock = 200000;
+  } });
+  assert.equal(stats.records, 500);
+  assert.equal(x.saves.length, 1);
+  assert.equal(x.saves[0].offset, x.ends[499]);
+  assert.equal((await x.run()).records, 1700);
+});
+
+test('prefetched reads enforce UUID, row and byte caps and preserve synchronous response checks', async () => {
+  let calls = 0;
+  const client = createClickHouseClient({ fetchImpl: async (target, options) => {
+    calls++;
+    assert.match(target, /wait_end_of_query=1/);
+    assert.match(options.body, /max_result_rows=2000, max_result_bytes=2097152/);
+    assert.ok(Buffer.byteLength(options.body) < 80000);
+    return new Response(JSON.stringify({ request_id: uuid(44), ...done }) + '\n');
+  } });
+  const keys = Array.from({ length: 2000 }, (_, i) => uuid(i));
+  for (const invalid of [[], [keys[0] + "'"], [...keys, uuid(2000)]]) await assert.rejects(client.prefetchStatuses(invalid));
+  assert.equal((await client.prefetchStatuses(keys)).get(uuid(44)).raw_done, 1);
+  assert.equal(calls, 1);
+});

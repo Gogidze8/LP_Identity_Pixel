@@ -26,7 +26,8 @@ export function identityKeyPredicate(values) {
 }
 
 export function scanLimitError(error) {
-  return Number(error?.code) === 307 || /Code:\s*307\b|TOO_MANY_ROWS_OR_BYTES/.test(String(error?.message || ''));
+  return [158, 307].includes(Number(error?.code))
+    || /Code:\s*(?:158|307)\b|\bTOO_MANY_(?:ROWS_OR_BYTES|ROWS|BYTES)\b/.test(String(error?.message || ''));
 }
 
 export async function readIdentityBatches(values, read, { batchSize = 64, concurrency = 2, minimumBatch = 8 } = {}) {

@@ -10,12 +10,18 @@ const PROJECT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const FLAGS = ['raw_done', 'organized_done', 'payload_done'];
 const EMPTY_STATUS = { raw_done: 0, organized_done: 0, payload_done: 0 };
 const complete = (status) => FLAGS.every((flag) => status[flag]);
+const REQUEST_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_PREFETCH_IDS = 2000;
 const sqlString = (value) => `'${String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
 
 // This is deliberately independent of total ingest_status table size.
 export function statusQuery(requestIds) {
   if (!requestIds.length || requestIds.length > 500) throw new Error('status lookup needs 1–500 request IDs');
-  return `SELECT request_id, max(raw_done) AS raw_done, max(organized_done) AS organized_done, max(payload_done) AS payload_done FROM pixel_identity.ingest_status WHERE request_id IN (${requestIds.map(sqlString).join(',')}) GROUP BY request_id SETTINGS max_execution_time=30, max_result_rows=500, max_result_bytes=2097152, result_overflow_mode='throw' FORMAT JSONEachRow`;
+  return statusSql(requestIds, 500);
+}
+
+function statusSql(requestIds, maxRows) {
+  return `SELECT request_id, max(raw_done) AS raw_done, max(organized_done) AS organized_done, max(payload_done) AS payload_done FROM pixel_identity.ingest_status WHERE request_id IN (${requestIds.map(sqlString).join(',')}) GROUP BY request_id SETTINGS max_execution_time=30, max_result_rows=${maxRows}, max_result_bytes=2097152, result_overflow_mode='throw' FORMAT JSONEachRow`;
 }
 
 async function boundedText(response, maxBytes) {
@@ -51,10 +57,18 @@ export function createClickHouseClient({ url = process.env.CH_HTTP_URL || 'http:
     if (!response.ok) throw new Error(`ClickHouse ${response.status}: ${text}`);
     return text;
   }
+  async function readStatuses(sql) {
+    const text = await request(sql);
+    return new Map(text.trim() ? text.trim().split('\n').map((line) => { const row = JSON.parse(line); return [row.request_id, row]; }) : []);
+  }
   return {
-    async statuses(ids) {
-      const text = await request(statusQuery(ids));
-      return new Map(text.trim() ? text.trim().split('\n').map((line) => { const row = JSON.parse(line); return [row.request_id, row]; }) : []);
+    async statuses(ids) { return readStatuses(statusQuery(ids)); },
+    async prefetchStatuses(ids) {
+      // UUIDs keep even the largest read below 80 KiB of SQL and 2 MiB of output.
+      if (!ids.length || ids.length > MAX_PREFETCH_IDS || ids.some(id => !REQUEST_UUID.test(id))) {
+        throw new Error('Invalid status prefetch');
+      }
+      return readStatuses(statusSql(ids, MAX_PREFETCH_IDS));
     },
     async insert(table, rows) {
       if (!rows.length) return;
@@ -181,6 +195,7 @@ export async function* completeLines(filename, start = 0, endExclusive = Infinit
 
 export function parseArgs(argv = [], env = process.env) {
   const options = { logDir: env.INGEST_LOG_DIR || path.join(PROJECT_DIR, 'logs'), dlqDir: env.INGEST_DLQ_DIR || path.join(PROJECT_DIR, 'logs'), allHistory: false, sinceMinutes: 1440, files: [], checkpoint: null, maxRecords: 50_000, maxSeconds: 180, batchSize: 500, batchBytes: 16 * 1024 * 1024, backfillPayloads: env.INGEST_BACKFILL_PAYLOADS === '1' };
+  options.prefetchStatuses = env.INGEST_STATUS_PREFETCH === '1';
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--all-history') { options.allHistory = true; options.sinceMinutes = null; }
@@ -286,10 +301,12 @@ export async function runIngest(options, { client = createClickHouseClient(), no
     let batch = [];
     let batchBytes = 0;
     let scanned = 0;
-    async function flush() {
-      if (!batch.length) return;
+    const prefetch = options.prefetchStatuses && client.prefetchStatuses && !retry
+      && options.checkpoint && options.allHistory && !options.backfillPayloads && options.batchSize === 500;
+    let queued = [], queuedBytes = 0;
+    async function commit(batch, batchClient) {
       const records = batch.filter((entry) => entry.record).map((entry) => entry.record);
-      const result = await replayBatch(records, { client, backfillPayloads: options.backfillPayloads, onFailure: failedLog });
+      const result = await replayBatch(records, { client: batchClient, backfillPayloads: options.backfillPayloads, onFailure: failedLog });
       for (const [field, value] of Object.entries(result.stats)) stats[field] += value;
       const failedIds = new Set(result.failedIds);
       const failed = [];
@@ -309,13 +326,52 @@ export async function runIngest(options, { client = createClickHouseClient(), no
         if (retry) checkpoint.retry_after = file.key;
         await saveCheckpoint();
       }
-      batch = [];
-      batchBytes = 0;
+    }
+    async function drain() {
+      if (!queued.length) return;
+      let known;
+      // Share one exact status read only. Inserts, errors, pending ranges and
+      // checkpoints stay ordered in their original 500-record batches. Repeated
+      // IDs require a new read after the previous batch's acknowledgement.
+      if (prefetch && queued.length > 1) {
+        const ids = queued.flatMap(group => group.filter(e => e.record).map(e => e.record.request_id));
+        if (ids.length > 500 && ids.every(id => REQUEST_UUID.test(id)) && new Set(ids).size === ids.length) {
+          known = await client.prefetchStatuses(ids);
+        }
+      }
+      for (const [index, group] of queued.entries()) {
+        let batchClient = client;
+        if (known) {
+          // A live insert can finish while an earlier batch is committing.
+          // Recheck incomplete live IDs at the original batch boundary. Blocked
+          // probes are journal-only and have no concurrent live DB writer.
+          if (index > 0) {
+            const missing = group.filter(({ record }) => record && record.event !== 'bot_blocked'
+              && !complete(known.get(record.request_id) || EMPTY_STATUS)).map(e => e.record.request_id);
+            if (missing.length) {
+              for (const [id, status] of await client.statuses(missing)) known.set(id, status);
+            }
+          }
+          batchClient = { statuses: async () => known, insert: (...args) => client.insert(...args) };
+        }
+        await commit(group, batchClient);
+        if (prefetch && now() - started >= options.maxSeconds * 1000) { exhausted = true; break; }
+      }
+      queued = [];
+      queuedBytes = 0;
+    }
+    function enqueue() {
+      if (batch.length) { queued.push(batch); queuedBytes += batchBytes; }
+      batch = []; batchBytes = 0;
     }
     for await (const item of completeLines(file.filename, start, end)) {
       if (scanned >= limit || !withinBudget()) { exhausted = !withinBudget(); break; }
       // Flush before consuming the next record to cap encoded record memory.
-      if (batch.length >= options.batchSize || (batch.length && batchBytes + item.end - item.start > options.batchBytes)) await flush();
+      const bytes = item.end - item.start;
+      if (batch.length >= options.batchSize || (batch.length && batchBytes + bytes > options.batchBytes)) enqueue();
+      if (queued.length && (!prefetch || queued.length * options.batchSize >= MAX_PREFETCH_IDS
+          || queuedBytes + batchBytes + bytes > options.batchBytes)) await drain();
+      if (exhausted) return;
       considered++;
       scanned++;
       if (retry) retried++;
@@ -336,7 +392,8 @@ export async function runIngest(options, { client = createClickHouseClient(), no
       if (!options.allHistory && !(Date.parse(record.timestamp) >= since)) continue;
       entry.record = record;
     }
-    await flush();
+    enqueue();
+    await drain();
   }
   // Retry only a small share before moving forward, so a permanent bad record
   // cannot consume the whole run and starve later valid records. When forward

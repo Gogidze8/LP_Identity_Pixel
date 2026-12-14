@@ -6,8 +6,21 @@ CREATE OR REPLACE VIEW pixel.identity_consumer_health_v1
 )
 DEFINER = identity_admin SQL SECURITY DEFINER
 AS SELECT
-    countIf(exception_code != 0) AS failed,
+    count() AS failed,
     countIf(exception_code IN (158, 307)) AS scan_limit_failures,
-    maxIf(event_time, exception_code != 0) AS latest_failure
+    max(event_time) AS latest_failure
 FROM system.query_log
-WHERE (event_time >= (now() - toIntervalMinute(10))) AND (user IN ('identity_reader','intent_api_ro')) AND (type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')) AND (query_kind = 'Select') AND ((position(query, 'identity_results_v1') > 0) OR (position(query, 'identity_changes_v1') > 0) OR (position(query, 'identity_change_commits_v1') > 0));
+PREWHERE event_date >= toDate(now() - INTERVAL 10 MINUTE)
+    AND event_time >= now() - INTERVAL 10 MINUTE
+    AND exception_code != 0
+    AND user IN ('identity_reader','intent_api_ro')
+    AND type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')
+    AND query_kind = 'Select'
+-- Failed parses may have no resolved table names. Keep the text fallback.
+WHERE hasAny(tables, ['pixel.identity_results_v1', 'pixel.identity_changes_v1',
+    'pixel.identity_change_commits_v1', 'pixel.identity_results_by_page_v1', 'pixel.identity_results_by_person_v1'])
+    OR position(query, 'identity_results_v1') > 0
+    OR position(query, 'identity_changes_v1') > 0
+    OR position(query, 'identity_change_commits_v1') > 0
+    OR position(query, 'identity_results_by_page_v1') > 0
+    OR position(query, 'identity_results_by_person_v1') > 0;

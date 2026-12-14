@@ -46,10 +46,19 @@ class FeedBootstrapTest(unittest.TestCase):
 
     def invoke(self, *, worker='', fingerprints=None):
         with patch.object(bootstrap, 'ROOT', self.root), patch.object(bootstrap, 'query', self.query), \
+             patch.object(bootstrap, 'Path', return_value=self.root / 'proc'), \
              patch.object(bootstrap, 'fingerprint', side_effect=fingerprints or [self.fingerprint, self.fingerprint]), \
              patch.object(bootstrap.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, worker, '')), \
              patch('sys.argv', ['bootstrap_identity_feed.py', '--execute']), contextlib.redirect_stdout(io.StringIO()):
             bootstrap.main()
+
+    def test_manual_resolver_in_fixture_stops_bootstrap_before_any_query(self):
+        process = self.root / 'proc/123'
+        process.mkdir(parents=True)
+        (process / 'cmdline').write_bytes(b'node\0/app/src/identity-enrich.mjs\0')
+        with self.assertRaisesRegex(RuntimeError, 'manual resolver is active'):
+            self.invoke()
+        self.assertEqual(self.calls, [])
 
     def acknowledged(self):
         return any(sql.startswith('INSERT INTO pixel.identity_change_commits_v1') for sql in self.calls)

@@ -60,3 +60,19 @@ test('empty inputs make no request; unsafe keys and unbounded settings are rejec
   assert.equal(scanLimitError({ message: 'Code: 307. too much data' }), true);
   assert.equal(scanLimitError({ message: '307 requests completed' }), false);
 });
+
+test('reader splits on both deployed scan limits and rejects unrelated exceptions', async () => {
+  for (const error of [{ code: 158 }, { message: 'Code: 158. TOO_MANY_ROWS' }, { message: 'TOO_MANY_BYTES' }]) {
+    const calls = [];
+    const result = await readIdentityBatches(keys(32), async batch => {
+      calls.push(batch.length);
+      if (batch.length > 16) throw error;
+      return [...batch].reverse();
+    });
+    assert.deepEqual(calls, [32, 16, 16]);
+    assert.deepEqual(result, keys(32));
+  }
+  for (const message of ['158 requests', 'Code: 1580', 'Code: 241. MEMORY_LIMIT_EXCEEDED', 'TOO_MANY_ROWS_TO_SORT']) {
+    assert.equal(scanLimitError({ message }), false);
+  }
+});

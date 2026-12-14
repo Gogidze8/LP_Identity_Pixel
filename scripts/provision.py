@@ -43,6 +43,7 @@ def prepare():
         'GRANT SELECT, BACKUP ON *.* TO identity_backup;',
     ]
     statements.append((ROOT / 'deploy/grants.sql').read_text())
+    statements.append((ROOT / 'deploy/identity-read-grants.sql').read_text())
     statements.append((ROOT / 'deploy/reader-memory.sql').read_text())
     (private / 'bootstrap.sql').write_text('\n'.join(statements) + '\n')
     for file in [extra_file, private / 'bootstrap.sql']: file.chmod(0o600)

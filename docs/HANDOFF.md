@@ -1,3 +1,119 @@
+### December 14, 20:03 UTC — Daily worker verification complete
+
+The 03:17 scheduled sweep completed at 20:03:19 without retries or a reset.
+The new worker handled the last 524 pages. All 2,189,344 checks, 39,536
+incremental results and 17,514 replay status writes since the transition
+reconciled by job against the database. All 915 original replay files
+retained or advanced their offsets. No invalid rows, resolution errors,
+pending replay ranges or outstanding publications at completion.
+
+The 13 and 14 December window queries, cursors and counts matched through
+page 1,381. Use pages 872–1,379 for whole-job performance comparisons.
+Page 1,382 starts a window that ended earlier on 13 December. Over 4,888,650
+observations the new worker saved 78 minutes of active time. The detailed
+comparisons and limitations are in `docs/OPTIMIZATION-20261214.md`.
+
+Keep watching shared filesystem delays, replay disk reads and provider alerts.
+The post-rollout monitor sample had no unresolved or erroneous results at
+20:04. Provider alerts varied through the afternoon. No capture, browser,
+storage or checkpoint durability changes. Remote restore remains unverified.
+
+### December 14, 14:06 UTC — Operational archive reflects the live release
+
+At the usual hourly wake, a restart of the same backup container refreshed
+three stale individual file mounts. It ran the normal scheduled backup once.
+All 21 files now have the same device and inode at source and destination.
+Verified the downloaded archive checksum and exact content of 18 non-private
+files, including Compose, release code, grants, tests and handoff. Its replay
+checkpoint has 915 entries, the incremental watermark is 14:02:19 and the
+daily sweep had reached page 872. No management credential or experimental
+lookup file was included. Raw processing and retention completed. A full
+remote database restore is still unverified.
+
+An atomic replacement of a directly bound root file can leave this container
+reading the old inode. After deployment changes, check the device and inode
+of those mounts before trusting a backup. Preserve the inode for controlled
+documentation edits while the backup is idle. If stale, verify no upload or
+database backup is active and refresh at a scheduled wake. Directory mounts
+already see renamed entries. Keep credentials and state files private.
+
+### December 14, 14:04 UTC — Worker 1.2.13-pair-reuse live
+
+Replaced the sole worker after a clean idle exit, keeping all other service IDs
+and the current backfill cycle. The transition was at 2026-12-14T13:57:16.000Z, daily page
+871. No progress, replay offset, schedule or outbox reset.
+
+Replay can fetch status for up to 2,000 distinct UUIDs, retaining the existing
+500-record acknowledgement boundaries. Event metadata tests the exact key
+before the user-agent regex. Forced refresh checks omit the prior read of the
+last check timestamp. Every newly processed record still needs acknowledgement.
+
+Only the daily observation sweep may reuse exact positive pairs inside a single
+process. Both sources must return exactly one matching row, and generation checks
+must agree before and after each batch. On a change or an unreadable fingerprint
+the worker reads the full batch and disables reuse for the rest of that slice.
+All possible misses, MD5 resolution, fallback imports, first-page associations
+and change publication keep their own checks. No new cache files, grants for
+system tables, host cron entries or provider changes.
+
+Testing included 146 role tests, 207 checkout Node tests, 35 Python tests and
+three isolated initializer passes. See `docs/OPTIMIZATION-20261214.md` for
+read-only comparisons, `DEPLOYMENT.txt` for the worker roll-back procedure.
+Existing provider failures remain visible. Check deployment and backup notes
+above this entry for the later production and recovery checks.
+
+### December 14, 13:59 UTC — Validated worker staged
+
+Compose and the checkout reflect `identity-pixel/app:1.2.13-pair-reuse`.
+The actual sole worker still uses 1.2.8 while its scheduler is busy. The view
+and its narrow SELECT grant are already live. See later notes or inspect the
+running image before acting on a restored operating snapshot. Do not copy
+an older checkpoint or launch a second resolver.
+
+The backup daemon has three outdated root-file mounts. An isolated fixture
+reproduced this after atomic file replacement and confirmed that restarting
+the same container refreshes the files. A checked refresh at a regular wake
+is pending. It requires no new image or manual backup.
+
+### December 14, 13:43 UTC — Graph generation check live
+
+The dedicated database now exposes one fingerprint through
+`pixel.identity_profile_generation_v1`. The current resolver account can read it.
+The lookup is for exact, unique primary and supplement pairs within one daily
+slice. The worker remains at 1.2.8 at this step. Full lookups for all misses
+remain required. The experimental absent-key file failed its timing test and
+has been removed. No cleanup or reseeding of data is required.
+
+### December 14, 12:40 UTC — Consumer health view live
+
+The dedicated `pixel.identity_consumer_health_v1` uses `PREWHERE` and also covers
+the page and person lookups. All 12 comparisons with both query caches disabled
+agreed, including the Dec 9 row-limit failure. Median logical reads fell from
+52.24 MB to 46.4 KB and median elapsed time from 107 to 5.8 ms. The isolated
+upgrade and rollback kept the grant and detected both codes 158 and 307.
+The live worker account read the updated view. No application or data change
+was required. See `DEPLOYMENT.txt` for the private rollback SQL. The worker
+still runs 1.2.8 at this step.
+
+The adjacent ten-minute guard samples had 506 of 5,987 versus 249 of 6,579
+successful requests over one second. Guard journal commit waits disappeared.
+All remaining 323 responses at least 250 ms long overlapped an append thread
+waiting on the filesystem transaction lock. Traffic and storage load vary.
+
+### December 14, 12:24 UTC — Guard heartbeat optimization live
+
+Only the guard changed, to `identity-pixel/app:1.1.5-guard-heartbeat`. The timer uses
+`atomicObservation` for the transient heartbeat. The audit completion and failure
+snapshots remain in the same serialized queue with durable replacement, as do the
+hourly and latest report writes. All v5 probes passed in the isolated comparison and
+again live, with 432 refusals and two browser controls. Four alternating pairs of
+image tests took heartbeat p95 from 10.20 ms to 0.95 ms, with 320 periodic syncs
+removed in 160 writes and all audit syncs retained. These timings measure the test
+filesystem. Live timing samples and rollback inputs are in
+`migration/optimization-20261214/`. Roll back only the guard as in `DEPLOYMENT.txt`.
+All seven other container IDs stayed constant. Backfill experiments in the checkout
+are separate from this deployment. No checkpoint reset or standalone sign-off.
+
 December 10, 15:05-15:09 UTC — Policy v5: scraper request shapes, a second CN scanner farm, two agents.
 
 Requested by the owner: "block clear scrapers with no identity or bots". Every rule was checked

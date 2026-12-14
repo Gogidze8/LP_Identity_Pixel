@@ -1,3 +1,118 @@
+December 14, 20:03 UTC — Daily sweep complete and worker 1.2.13 verified.
+
+The original schedule completed daily:2026-12-14 at 20:03:19 UTC. The 1,395
+pages covered 13,403,301 observations and 5,842,582 rechecks. Zero errors or
+changed results. Worker 1.2.13 handled pages 872 through 1,395. All 2,189,344
+checks in those 207 jobs reconciled against successful database inserts.
+No pending replay ranges or outbox files. The 915 prior offsets were preserved.
+All 39,536 new results across 70 completed incremental windows and the 17,514
+status writes in 72 replay jobs were accounted for at sweep completion.
+
+Across 84 groups of whole jobs with the same observation queries, the worker
+used 21.84% less SELECT CPU, read 38.63% fewer logical bytes and took 19.38%
+less active time than the previous day. Disk waits varied. Replay OS reads
+rose in matched jobs and capture still has slow responses. All eight services
+healthy at the 20:06 check. Provider alerts remain enabled. No further service
+changes or recovery signoff. See docs/OPTIMIZATION-20261214.md.
+
+December 14, 14:05–14:06 UTC — Existing backup file mounts refreshed and verified.
+
+Restarted only the existing identity-pixel-backup at the end of its idle hour.
+The same container ID, runtime credentials, schedule, mounts and backup lineage
+were retained. All eight container IDs were unchanged and healthy after the run.
+The next normal daemon cycle began at 14:05:25 UTC. The operational download
+passed at 14:05:30, raw processing completed at 14:05:43 and maintenance ended
+at 14:06:07. No additional database snapshot was due or started.
+
+All 21 file bind mounts matched the host inodes, including the 3 previously stale
+root files DEPLOYMENT.txt, README.md and compose.yaml. Checked the downloaded
+archive's complete checksum and 18 non-private files against the checkout,
+including release 1.2.13-pair-reuse. Confirmed incremental 14:02:19, daily page
+872, schedule and all 915 replay-file entries. Runtime file list only. No management
+key, offline lookup file, new mounts, manual upload or restore signoff.
+
+First two pages after worker change completed with 8,764 rechecks, 448 exact
+pairs reused on the second page and zero errors. Replay retained all prior offsets,
+with no pending ranges. Existing monitor provider alerts remain visible.
+
+December 14, 14:04 UTC — Worker 1.2.13-pair-reuse LIVE.
+
+Worker only. Image identity-pixel/app:1.2.13-pair-reuse
+sha256:da4a0e6b3670f3c4381f787548926fa0604cfe2a3e76ad2ae90d9ba4c6a443be
+is 1.2.8-botpolicy3 plus src/ingest.mjs, src/identity-enrich.mjs and
+src/daily-profile-pairs.mjs. Only INGEST_STATUS_PREFETCH=1 and
+IDENTITY_DAILY_PROFILE_REUSE=1 were added to its environment. No mount, limit,
+provider, network, schedule, account credential or capture changes.
+
+The original worker exited 0 in a gap with all four progress files unchanged.
+Handoff at 2026-12-14T13:57:16.000Z, daily:2026-12-14 page 871. New worker healthy, seven
+peer IDs unchanged. No concurrent resolver and no reset. Five-minute live jobs and
+the 03:17 daily sweep remain under the same scheduler. Monitor provider and scan
+alerts remain enabled. The existing dataset marker was verified, no new signoff.
+
+Daily reuse is limited to complete, exact, single pairs within one short-lived
+resolver process and one unchanged reference. Missing and ambiguous keys retain
+normal reads. On graph changes the resolver discards pairs and reads the full
+batch. No offline list or new persistent state. See docs/OPTIMIZATION-20261214.md
+for comparisons, including the rejected absent-key filter.
+
+Rollback between scheduled jobs only. Set worker back to identity-pixel/app:1.2.8-botpolicy3
+and remove only the two new worker environment entries, preserving guard 1.1.5.
+Verify the model and use docker compose up -d --no-deps --no-build --pull never
+--wait worker. Never restore pre-rollout offsets or launch a second resolver.
+The generation view may remain idle. Private evidence and prior model are under
+migration/optimization-20261214/worker-v3/. The backup file-mount refresh is separate.
+
+December 14, 13:59 UTC — Worker 1.2.13-pair-reuse STAGED, still running 1.2.8.
+
+Compose now specifies identity-pixel/app:1.2.13-pair-reuse with
+INGEST_STATUS_PREFETCH=1 and IDENTITY_DAILY_PROFILE_REUSE=1. The live worker
+remains identity-pixel/app:1.2.8-botpolicy3 until a separate live entry above.
+Do not start a parallel worker or assume the Compose listing is running.
+The replacement waits for a verified idle gap and intact replay and resolver
+checkpoints. Tested release image and exact file digest are already on this host.
+The authoritative scheduler and checkpoint files stay in state/ and logs/.
+Full prior model including the updated guard is preserved privately under
+migration/optimization-20261214/worker-v3/compose-before-worker.yaml.
+
+The backup daemon was found to have older inodes for DEPLOYMENT.txt, README.md
+and compose.yaml despite current directory mounts. No stale private mounts.
+The same-container refresh and download check are pending at this step.
+
+December 14, 13:43 UTC — Graph generation check live on dedicated ClickHouse.
+
+Added pixel.identity_profile_generation_v1 from deploy/identity-profile-generation.sql
+and granted only SELECT on that view to pixel_identity_resolver. It exposes a single
+fingerprint of the actual profile sources and active parts, with no row data. Verified
+the result through the existing worker account. No change to source tables, history,
+other accounts, progress, capture or backup. No initializer rerun. The filter for
+missing keys failed timing checks and is excluded. No offline list will be mounted.
+Worker still runs 1.2.8 at this step. The new view is inert until the worker uses it.
+
+December 14, 12:40 UTC — Consumer monitor view live on the dedicated database.
+
+Only pixel.identity_consumer_health_v1 was replaced from deploy/consumer-health.sql.
+Filters exceptions before reading query text and includes page/person lookup failures.
+The resolver's existing SELECT grant and definer stayed intact. The resolver account
+returned the same zero counts immediately after rollout. No service recreation.
+For rollback, pass migration/optimization-20261214/before/consumer-rollback.sql
+on stdin to the dedicated client using --config-file /run/secrets/admin-client.xml.
+No new graph helper or worker has been deployed at this step.
+
+December 14, 12:24 UTC — Guard heartbeat optimization LIVE.
+
+Only bot-guard was recreated at 12:24:17 UTC. Image identity-pixel/app:1.1.5-guard-heartbeat
+sha256:c9c071138f7737c282e0fe525a9e6001101dc0773d3a9e55c29cc9d542927c8f
+is 1.1.4-botpolicy5 with scripts/bot-guard.mjs and src/identity-checkpoint.mjs only.
+Every 15 seconds health.json is privately atomically replaced without forcing a disk sync.
+Audit success/failure, hourly and latest reports retain file and directory syncs. No change
+to enforcement, capture ACKs, credentials, worker state, backups or other services.
+Real startup verification passed 432 blocked probes and two browser controls at 12:24:17.
+All eight services healthy, seven other IDs unchanged. Evidence and rollback sources in
+migration/optimization-20261214/{guard,before}/. Roll back by pinning just bot-guard
+to 1.1.4-botpolicy5 and running docker compose up -d --no-deps --no-build --pull never
+--wait bot-guard. Do not revert the entire Compose file. Worker changes are separate.
+
 December 10, 15:05-15:09 UTC — Policy v5: scraper request shapes, a second CN scanner farm, two agents.
 
 Requested by the owner: "block clear scrapers with no identity or bots". Every rule was checked
