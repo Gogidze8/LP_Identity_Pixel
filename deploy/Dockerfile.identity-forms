@@ -1,0 +1,7 @@
+FROM identity-pixel/backup:1.2.5-progress-throughput AS backup
+COPY --chown=1000:1000 scripts/backup.py /app/backup.py
+
+FROM identity-pixel/app:1.2.13-pair-reuse AS worker
+COPY --chown=node:node src/identity-enrich.mjs src/identity-change-feed.mjs src/form-identity.mjs src/form-identity-store.mjs src/form-resolver.mjs ./src/
+COPY --chown=node:node src/form-returns.mjs src/form-return-store.mjs ./src/
+COPY --chown=node:node scripts/worker.mjs scripts/healthcheck.mjs scripts/identity_health.mjs ./scripts/

@@ -1,8 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assessIdentityOperations, assessProviderChanges, sustainedFlags } from '../scripts/identity_health.mjs';
+import { assessIdentityOperations, assessProviderChanges, assessFormOperations, sustainedFlags } from '../scripts/identity_health.mjs';
 import { legQuery, windowOptions } from '../scripts/pixel_identification_report.mjs';
 const now = Date.parse('2026-10-24T06:00:00Z');
+
+test('form monitoring separates confirmed delays from work progressing during backfill', () => {
+  const cycle = { through_ms: now, completed_ms: now, finished_ms: now, backlog: true, oldest_ready_ms: 10, acknowledged: 1 };
+  const clocks = { results: '10', feed: '10', committed: '10', commit_rows: '1' };
+  const windows = [{ hours: 168, latest_page: '2026-10-23 23:00:00.000' }];
+  const assess = (change = {}, prior) => assessFormOperations({ cycle, clocks, windows, exit_code: 0, ...change }, prior, now);
+  assert.deepEqual(assess({}, { ...cycle, oldest_ready_ms: 1, finished_ms: now - 1000 }), []);
+  assert.deepEqual(assess({}, { ...cycle, finished_ms: now - 500 }), ['form_queue_stalled']);
+  assert.deepEqual(assess({ cycle: { ...cycle, backlog: false } }), ['form_no_recent_eligible_pages']);
+  assert.deepEqual(assess({ clocks: { ...clocks, committed: '9' } }), ['form_publication_inconsistent']);
+  const delayed = assess({ cycle: { through_ms: 0, completed_ms: 0, provider_lag_ms: 86400000 }, exit_code: 1 });
+  assert.deepEqual(delayed, ['form_worker_failed_or_stale','form_export_delayed','form_replay_delayed','form_provider_changes_delayed','form_no_recent_eligible_pages']);
+  assert.deepEqual(sustainedFlags({}, delayed).confirmed, []);
+  assert.deepEqual(sustainedFlags(sustainedFlags({}, delayed).counts, delayed).confirmed, delayed);
+});
 const healthy = () => ({ checkpoint: { completed_until: '2026-10-24T05:58:00Z' }, worker: { at: '2026-10-24T05:59:00Z', status: 'ok' }, sample: { sampled: 128, unresolved: 0, error_results: 0 }, reads: { failed: 0 } });
 
 test('healthy idle periods do not report an identity incident', () => assert.deepEqual(assessIdentityOperations(healthy(), now), []));

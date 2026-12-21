@@ -1,0 +1,14 @@
+*
+!src/
+!src/identity-enrich.mjs
+!src/identity-change-feed.mjs
+!src/form-identity.mjs
+!src/form-identity-store.mjs
+!src/form-resolver.mjs
+!src/form-returns.mjs
+!src/form-return-store.mjs
+!scripts/
+!scripts/backup.py
+!scripts/worker.mjs
+!scripts/healthcheck.mjs
+!scripts/identity_health.mjs

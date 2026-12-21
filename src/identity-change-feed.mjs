@@ -3,7 +3,6 @@ import { mkdir, open, readFile, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { atomicState } from './identity-checkpoint.mjs';
 
-const SOURCE = 'rktad';
 export const RESOLUTION_ALGORITHM_REVISION = 'verified-md5-bridge-and-fallback-v3';
 const ID = /^[0-9a-f]{64}$/;
 const UTC = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}$/;
@@ -79,10 +78,10 @@ export function publicationTime(version) {
     + (micros % 1000000n).toString().padStart(6, '0');
 }
 
-function frontier(rows) {
+function frontier(rows, source) {
   let last;
   for (const row of rows) {
-    if (row.source !== SOURCE || !ID.test(row.source_result_id) || !UTC.test(row.emitted_at)
+    if (row.source !== source || !ID.test(row.source_result_id) || !UTC.test(row.emitted_at)
       || !/^[1-9][0-9]{0,19}$/.test(String(row.result_version))
       || publicationTime(row.result_version) !== row.emitted_at) {
       throw new Error('Invalid change-feed publication; refusing to advance frontier');
@@ -105,7 +104,23 @@ async function syncDirectory(directory) {
  * exact versions and publication positions; readers never see uncommitted rows.
  * One externally serialized resolver owns this directory and source frontier.
  */
-export function createFeedPublisher({ directory, resultTable, query }) {
+export function createFeedPublisher(options) {
+  return publisher(options, 'rktad', 'pixel.identity_changes_v1', 'pixel.identity_change_commits_v1');
+}
+
+// Separate tables, clock, reader cursor and recovery directory. No form event
+// is ever published as a provider result or included in its commit frontier.
+export function createFormPublisher({ directory, query }) {
+  return publisher({ directory, query, resultTable: 'pixel.identity_form_results_v1' },
+    'ip_form', 'pixel.identity_form_changes_v1', 'pixel.identity_form_change_commits_v1');
+}
+
+export function createReturnPublisher({ directory, query }) {
+  return publisher({ directory, query, resultTable: 'pixel.identity_form_return_results_v1' },
+    'ip_form_return', 'pixel.identity_form_return_changes_v1', 'pixel.identity_form_return_change_commits_v1');
+}
+
+function publisher({ directory, resultTable, query }, source, changes, commitsTable) {
   if (!directory || !/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(resultTable)
     || typeof query !== 'function') throw new Error('Invalid change-feed publisher configuration');
   let committedVersion = 0n;
@@ -117,13 +132,14 @@ export function createFeedPublisher({ directory, resultTable, query }) {
       || state.rows.length > 10000 || state.checksum !== createHash('sha256').update(lines(state.rows)).digest('hex')) {
       throw new Error('Invalid durable identity outbox; refusing to reset it');
     }
-    const last = frontier(state.rows);
+    const last = frontier(state.rows, source);
     await query(`INSERT INTO ${resultTable} SETTINGS async_insert=0 FORMAT JSONEachRow`, lines(state.rows));
-    const feed = state.rows.map(row => Object.fromEntries(FIELDS.map(key => [key, row[key] ?? null])));
-    await query('INSERT INTO pixel.identity_changes_v1 SETTINGS async_insert=0 FORMAT JSONEachRow', lines(feed));
+    const feed = source === 'ip_form' || source === 'ip_form_return' ? state.rows
+      : state.rows.map(row => Object.fromEntries(FIELDS.map(key => [key, row[key] ?? null])));
+    await query(`INSERT INTO ${changes} SETTINGS async_insert=0 FORMAT JSONEachRow`, lines(feed));
     // The greatest result version is also the greatest publication position.
-    await query('INSERT INTO pixel.identity_change_commits_v1 SETTINGS async_insert=0 FORMAT JSONEachRow', lines([{
-      source: SOURCE, committed_emitted_at: last.emitted_at,
+    await query(`INSERT INTO ${commitsTable} SETTINGS async_insert=0 FORMAT JSONEachRow`, lines([{
+      source, committed_emitted_at: last.emitted_at,
       committed_source_result_id: last.source_result_id, version: last.result_version,
     }]));
     committedVersion = committedVersion > BigInt(last.result_version) ? committedVersion : BigInt(last.result_version);
@@ -137,7 +153,7 @@ export function createFeedPublisher({ directory, resultTable, query }) {
       busy = true;
       try {
         await mkdir(directory, { recursive: true, mode: 0o700 });
-        const text = await query("SELECT version FROM pixel.identity_change_commits_v1 FINAL WHERE source='rktad' FORMAT JSONEachRow");
+        const text = await query(`SELECT version FROM ${commitsTable} FINAL WHERE source='${source}' FORMAT JSONEachRow`);
         const commits = text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
         if (commits.length !== 1) throw new Error('Change feed has no verified bootstrap frontier');
         committedVersion = BigInt(commits[0].version);
@@ -145,8 +161,9 @@ export function createFeedPublisher({ directory, resultTable, query }) {
         // their clock after restart/restore so a clock rollback cannot replace
         // a newer graph-cache entry with an older revision. The aggregate
         // projection makes this a tiny read, without FINAL or a payload scan.
-        const clocks = (await query('SELECT toString(max(version)) AS version FROM pixel.identity_resolution_checks_v1 FORMAT JSONEachRow'))
-          .trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+        const clocks = source === 'ip_form' || source === 'ip_form_return' ? commits
+          : (await query('SELECT toString(max(version)) AS version FROM pixel.identity_resolution_checks_v1 FORMAT JSONEachRow'))
+            .trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
         if (clocks.length !== 1 || !/^[0-9]{1,20}$/.test(String(clocks[0].version))) {
           throw new Error('Identity lookup clock is unavailable; refusing to reset it');
         }
@@ -159,7 +176,7 @@ export function createFeedPublisher({ directory, resultTable, query }) {
           }
           const file = path.join(directory, name);
           const state = JSON.parse(await readFile(file, 'utf8'));
-          pending.push({ file, state, first: frontier(state.rows)?.emitted_at });
+          pending.push({ file, state, first: frontier(state.rows, source)?.emitted_at });
         }
         pending.sort((a, b) => a.first.localeCompare(b.first));
         for (const item of pending) await deliver(item.file, item.state);
@@ -171,7 +188,7 @@ export function createFeedPublisher({ directory, resultTable, query }) {
       if (!initialized || busy) throw new Error('Identity publisher is not ready or already active');
       if (!Array.isArray(rows) || rows.length > 10000) throw new Error('Invalid identity publication batch size');
       if (!rows.length) return;
-      const last = frontier(rows);
+      const last = frontier(rows, source);
       if (rows.some(row => BigInt(row.result_version) <= committedVersion)) {
         throw new Error('Identity publication clock regressed behind acknowledged frontier');
       }

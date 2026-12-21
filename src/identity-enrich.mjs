@@ -136,7 +136,7 @@ export async function hostQuery(query, config, input = '') {
     if (input) url.searchParams.set('query', query);
     const response = await fetch(url, { method: 'POST',
       headers: { 'X-ClickHouse-User': config.hostUser, 'X-ClickHouse-Key': config.hostPassword },
-      signal: AbortSignal.timeout(180000), body: input || query });
+      signal: AbortSignal.timeout(config.hostQueryTimeoutMs || 180000), body: input || query });
     const text = await response.text();
     if (!response.ok || (input && text.trim())) throw new Error(`host ClickHouse ${response.status}: ${text.slice(0,2000)}`);
     return text;
@@ -330,7 +330,7 @@ FORMAT JSONEachRow`;
   return metadata;
 }
 
-async function loadRegistry(config) {
+export async function loadRegistry(config) {
   const rows = await hostRows(`
     SELECT source_name, source_role, priority, enabled, database_name, table_name,
            hash_type, hash_encoding, hash_column, email_column,
@@ -574,7 +574,7 @@ export async function graphLookupHashes(hashes, options, config, queryRows = hos
   return hashes.filter(hash => !provenAbsent.has(hash));
 }
 
-async function lookupFlat(hashes, source, config, duplicates = null) {
+export async function lookupFlat(hashes, source, config, duplicates = null) {
   if (!hashes.length || !source) return new Map();
   const table = `${source.database_name}.${source.table_name}`;
   const rows = await hostRows(`

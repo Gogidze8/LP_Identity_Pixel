@@ -67,6 +67,12 @@ await Promise.all([
   // Historical work yields to live catch-up and never runs concurrently with it.
   const incremental=JSON.parse(await readFile('/app/state/progress.json','utf8'));
   if(code!==0 || Date.now()-Date.parse(incremental.completed_until)>10*60000) return;
+  if(process.env.IDENTITY_FORM_INBOX && deadline-Date.now()>90000) {
+    const formCode=await run('identity-forms','src/form-resolver.mjs');
+    if(formCode===0 && process.env.IDENTITY_FORM_RETURN_START && deadline-Date.now()>100000) {
+      await run('identity-form-returns','src/form-returns.mjs');
+    }
+  }
   while(!stopping && deadline-Date.now()>30000) {
    const plan=backfillPlan(backfillSchedule,{request:backfillRequest,requestSource:backfillRequestSource,hashTable:backfillHashTable});
    if(!plan) break;

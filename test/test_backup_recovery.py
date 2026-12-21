@@ -6,6 +6,48 @@ spec=importlib.util.spec_from_file_location('backup',os.environ.get('IDENTITY_BA
 backup=importlib.util.module_from_spec(spec);spec.loader.exec_module(backup)
 
 class BackupRecoveryTests(unittest.TestCase):
+ def test_return_snapshot_checks_private_cursor_and_both_published_frontiers(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory)
+   state=root/'state'
+   state.mkdir()
+   (state/'form-provider-cursor.json').write_text('{}')
+   with patch.object(backup,'ROOT',root),patch.object(backup,'ch') as query,patch.dict(os.environ,{'IDENTITY_FORM_RETURNS_ENABLED':'1'}):
+    row=dict(return_results='17',return_feed='17',return_commits='17',return_progress='20',return_rules='2026-03-01 10:00:00')
+    query.return_value=json.dumps(row)
+    self.assertEqual(backup.snapshot_fence(),row)
+    self.assertIn('identity_form_return_progress_v1',query.call_args.args[0])
+    self.assertIn('identity_form_browser_rules_v1',query.call_args.args[0])
+    query.return_value=json.dumps(dict(row,return_commits='16'))
+    self.assertIsNone(backup.snapshot_fence())
+    query.return_value='{}'
+    self.assertIsNone(backup.snapshot_fence())
+    (state/'form-return-outbox').mkdir()
+    (state/'form-return-outbox/pending.json').write_text('{}')
+    query.reset_mock()
+    self.assertIsNone(backup.snapshot_fence())
+    query.assert_not_called()
+
+ def test_optional_form_snapshot_requires_idle_publisher_and_consistent_clocks(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory)
+   state=root/'state'
+   state.mkdir()
+   with patch.object(backup,'ROOT',root),patch.object(backup,'ch',return_value='{}') as query:
+    self.assertEqual(backup.snapshot_fence(),{})
+    self.assertNotIn('identity_form',query.call_args.args[0])
+    (state/'form-provider-cursor.json').write_text('{}')
+    query.return_value='{"form_results":"9","form_feed":"9","form_commits":"9"}'
+    self.assertEqual(backup.snapshot_fence()['form_commits'],'9')
+    self.assertIn('identity_form_changes_v1',query.call_args.args[0])
+    query.return_value='{"form_results":"9","form_feed":"9","form_commits":"8"}'
+    self.assertIsNone(backup.snapshot_fence())
+    (state/'form-change-outbox').mkdir()
+    (state/'form-change-outbox/pending.json').write_text('{}')
+    query.reset_mock()
+    self.assertIsNone(backup.snapshot_fence())
+    query.assert_not_called()
+
  def test_terminal_native_failure_preserves_job_and_allows_new_checkpointed_attempt(self):
   with tempfile.TemporaryDirectory() as directory:
    root=Path(directory);work=root/'backup';work.mkdir();native=root/'native';native.mkdir()

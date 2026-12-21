@@ -62,6 +62,72 @@ export function sustainedFlags(previous, flags) {
   return { counts, confirmed: flags.filter(flag => counts[flag] >= 2) };
 }
 
+// One row per verified page, including abstentions. Count successful canonical
+// emails, never provider legs, post retries, or the number of hash types.
+export const FORM_WINDOW_SQL = "SELECT hours, count() AS eligible_pages,"
+  + " countIf(provider_people>1) AS competing, countIf(outcome='prefer') AS preferred,"
+  + " countIf(outcome='prefer' AND NOT submitted) AS preferred_typed,"
+  + " countIf(outcome='identify') AS form_only, countIf(outcome='identify' AND NOT submitted) AS form_only_typed,"
+  + " countIf(outcome='mismatch') AS mismatches, countIf(outcome='ambiguous_form') AS conflicts,"
+  + " countIf(outcome='already_identified') AS already_identified,"
+  + " countIf(outcome IN ('provider_error','pending_provider','invalid_provider','conflicting_provider')) AS incomplete,"
+  + " max(first_form_at) AS latest_page"
+  + " FROM pixel.identity_form_evaluations_v1 FINAL ARRAY JOIN [24,168] AS hours"
+  + " WHERE first_form_at >= now() - toIntervalHour(hours) GROUP BY hours ORDER BY hours";
+
+export const FORM_CLOCK_SQL = "SELECT toString((SELECT max(result_version) FROM pixel.identity_form_results_v1)) AS results,"
+  + " toString((SELECT max(result_version) FROM pixel.identity_form_changes_v1)) AS feed,"
+  + " toString(max(version)) AS committed, count() AS commit_rows"
+  + " FROM pixel.identity_form_change_commits_v1 FINAL WHERE source='ip_form'";
+
+export function assessFormOperations({ cycle, exit_code, clocks, windows }, previous, now = Date.now()) {
+  const flags = [];
+  const fresh = time => Number.isSafeInteger(time) && time <= now && now - time < 20 * 60000;
+  if (exit_code !== 0 || !fresh(cycle?.finished_ms)) flags.push('form_worker_failed_or_stale');
+  if (!fresh(cycle?.through_ms)) flags.push('form_export_delayed');
+  if (!fresh(cycle?.completed_ms)) flags.push('form_replay_delayed');
+  if (cycle?.provider_lag_ms > 20 * 60000) flags.push('form_provider_changes_delayed');
+  if (cycle?.backlog && previous?.backlog && cycle.finished_ms !== previous.finished_ms
+    && (!cycle.acknowledged || (cycle.oldest_ready_ms && cycle.oldest_ready_ms === previous.oldest_ready_ms))) {
+    flags.push('form_queue_stalled');
+  }
+  if (Number(clocks?.commit_rows) !== 1 || clocks.results !== clocks.feed || clocks.feed !== clocks.committed) {
+    flags.push('form_publication_inconsistent');
+  }
+  const week = windows?.find(row => Number(row.hours) === 168);
+  if (!cycle?.backlog && week && now - Date.parse(String(week.latest_page).replace(' ', 'T') + 'Z') > 3 * 3600000) {
+    flags.push('form_no_recent_eligible_pages');
+  }
+  return flags;
+}
+
+export const RETURN_CLOCK_SQL = "SELECT toString((SELECT max(result_version) FROM pixel.identity_form_return_results_v1)) AS results,"
+  + " toString((SELECT max(result_version) FROM pixel.identity_form_return_changes_v1)) AS feed,"
+  + " toString(max(version)) AS committed,count() AS commit_rows"
+  + " FROM pixel.identity_form_return_change_commits_v1 FINAL WHERE source='ip_form_return'";
+
+export const RETURN_WINDOW_SQL = "SELECT hours,countIf(action='assign') AS assigned,"
+  + " countIf(action='assign' AND NOT submitted) AS typed,"
+  + " uniqExactIf(canonical_sha256,action='assign') AS distinct_emails,countIf(action='clear') AS withdrawn"
+  + " FROM pixel.identity_form_return_results_v1 FINAL ARRAY JOIN [24,168] AS hours"
+  + " WHERE observed_at>=now()-toIntervalHour(hours) GROUP BY hours ORDER BY hours";
+
+export function assessReturnOperations({cycle,exit_code,clocks}, previous, now=Date.now()) {
+  const flags=[];
+  if (exit_code!==0 || !Number.isSafeInteger(cycle?.finished_ms) || cycle.finished_ms>now || now-cycle.finished_ms>=20*60000) {
+    flags.push('form_returns_failed_or_stale');
+  }
+  if (Number(clocks?.commit_rows)!==1 || clocks.results!==clocks.feed || clocks.feed!==clocks.committed) {
+    flags.push('form_returns_publication_inconsistent');
+  }
+  if (cycle?.waiting_on_forms && previous?.waiting_on_forms) flags.push('form_returns_waiting_on_input');
+  if (cycle?.backlog && previous?.backlog && cycle.finished_ms!==previous.finished_ms && !cycle.rules
+    && !cycle.windows && cycle.covered_ms===previous.covered_ms && cycle.revisit_ms===previous.revisit_ms) {
+    flags.push('form_returns_stalled');
+  }
+  return flags;
+}
+
 async function hostRows(sql, config) {
   const body = await hostQuery(`${sql} SETTINGS readonly=1,max_threads=1,max_execution_time=15,max_memory_usage=1073741824 FORMAT JSONEachRow`, config);
   return body.trim() ? body.trim().split('\n').map(line => JSON.parse(line)) : [];
@@ -128,11 +194,32 @@ export async function main(env = process.env, { writeState = true } = {}) {
   let previous = null;
   try { previous = JSON.parse(await readFile(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') flags.push('identity_monitor_state_unreadable'); }
   const freshPrevious = previous && Date.now() - Date.parse(previous.at) <= 10 * 60000;
+  if (env.IDENTITY_FORM_INBOX) {
+    try {
+      const cycle = JSON.parse(await readFile(path.join(directory, 'form-health.json'), 'utf8'));
+      const scheduler = JSON.parse(await readFile(path.join(directory, 'scheduler.json'), 'utf8'));
+      const windows = await hostRows(FORM_WINDOW_SQL, config);
+      const [clocks] = await hostRows(FORM_CLOCK_SQL, config);
+      checked.forms = { cycle, exit_code: scheduler.jobs['identity-forms']?.exit_code, windows, clocks };
+      flags.push(...assessFormOperations(checked.forms, freshPrevious ? previous.forms?.cycle : null));
+    } catch { flags.push('form_monitor_unavailable'); }
+  }
+  if (env.IDENTITY_FORM_RETURN_START) {
+    try {
+      const cycle=JSON.parse(await readFile(path.join(directory,'form-return-health.json'),'utf8'));
+      const scheduler=JSON.parse(await readFile(path.join(directory,'scheduler.json'),'utf8'));
+      const windows=await hostRows(RETURN_WINDOW_SQL,config);
+      const [clocks]=await hostRows(RETURN_CLOCK_SQL,config);
+      checked.returns={cycle,windows,clocks,exit_code:scheduler.jobs['identity-form-returns']?.exit_code};
+      flags.push(...assessReturnOperations(checked.returns,freshPrevious?previous.returns?.cycle:null));
+    } catch { flags.push('form_returns_monitor_unavailable'); }
+  }
   const assessment = sustainedFlags(freshPrevious ? previous.counts : {}, flags);
   const result = { ...checked, ...assessment, flags, note: 'Unresolved counts are a rotating 128-key sample, not a backlog total. Provider comparisons are descriptive, not causal.' };
   if (writeState) await atomicState(file, result);
   console.log(JSON.stringify({ event: 'identity_operational_health', at: result.at, completed_until: checked.checkpoint?.completed_until, worker_status: checked.worker?.status,
-    sample: checked.sample, reads: checked.reads, publications: checked.publications, flags, confirmed: assessment.confirmed, provider_changes: changes }));
+    sample: checked.sample, reads: checked.reads, publications: checked.publications, forms: checked.forms, returns: checked.returns,
+    flags, confirmed: assessment.confirmed, provider_changes: changes }));
   for (const flag of assessment.confirmed) console.error(`ALERT: identity: ${flag}`);
   if (assessment.confirmed.length) process.exitCode = 1;
   return result;

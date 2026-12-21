@@ -1,3 +1,86 @@
+December 21, 18:22–18:24 UTC — Return-visit worker live.
+
+Only the idle worker advanced to identity-pixel/app:1.2.16-form-returns.
+The former process exited 0 at 18:22:03 with incremental, replay, schedule,
+daily page 1247, form state and cursors preserved. The sole new worker was
+running at 18:22:04 and healthy at 18:23:40. No concurrent resolver.
+All 18 monitored containers healthy. All 21 backup file mounts matched.
+The prior 1,068 Identity and 531 IP replay offsets were retained or advanced.
+The IP export, original provider and both form feeds have separate cursors.
+
+The first live cycle accepted 13 batches and published 271 additional
+form decisions. The new job read its first 4,000 page rules with 2,412
+qualifying initial identities. At 18:23:38 intake was still in progress.
+Return publication waits until rule processing has caught up. A first
+monitor sample taken during startup preceded the form and return cycles.
+The host bridge delivered 3,985 original form changes in eight pages with
+no gaps or duplicate versions. Both form publication guards passed.
+
+Tests passed in isolation, including 237 Identity Node and 37 backup tests
+and the 12 ClickHouse checks covering both feeds, cursor retries, grants,
+return precedence, recovery, active visit proofs and local restore checksums.
+The API still needs the two-stream integration in docs/FORM_IDENTITY_API.md.
+See docs/FORM_IDENTITY.md for recovery and monitoring. No remote restore
+signoff, API deployment or public capture change.
+
+December 21, 17:53 UTC — Return-visit schema and backup protection active.
+
+Applied the five additive tables in deploy/identity-form-returns.sql, the
+limited reader grants and the inbound host adapter. At 17:53:28 UTC only
+the idle backup service moved to identity-pixel/backup:1.2.7-form-returns.
+The former process exited 0. No other service changed at that step. The
+operational download was verified at 17:53:33, with raw and retention
+complete at 17:53:54. The live snapshot guard read matching publication
+versions for both form feeds. A full remote restore remains unverified.
+
+The sole worker was still on 1.2.15-bounded-forms at this stage. Compose
+already referenced the tested 1.2.16-form-returns build in preparation for
+an idle transition. The API application was unchanged.
+
+December 21, 17:35–17:37 UTC — Bounded form processing verified.
+
+Only the idle worker advanced to identity-pixel/app:1.2.15-bounded-forms.
+The previous worker exited 0 with all original progress, replay, schedule,
+daily page 1198, form cursor and form health preserved. The new image passed
+230 Node tests. Across both projects 627 regression tests passed including
+the host DuckDB test. Disposable ClickHouse integration, crash recovery,
+tied cursor, reader isolation and fixture restore checks passed.
+
+With identical counts of 2,000 synthetic decisions, grouped durable writes
+used 2 commits in 42.353 and 27.777 seconds vs 16 in 199.039 seconds. This
+was a storage test with synthetic providers. Scalar change time bounds kept
+the exact cursor ordering and produced byte-identical rows in three checks.
+The first live bounded provider scan read 4,335 rows in 7 ms. The worker's
+17:37:15 cycle acknowledged 5 batches and 233 decisions. Current, published
+and committed versions matched. The first 543 choices matched all source
+and provider checks. The host reader returned two pages without gaps.
+
+A second read of 90 IP journals matched all 144 initial export batches.
+The exact 7-day input held 42,527 events and 18,567 distinct normalized
+addresses over 23,818 pixel/page pairs. Another 16 events followed the
+upper bound. Input counts precede visit and provider eligibility checks.
+Processing was still catching up at this point. TD yield at Fashion Fabrics
+Club had a recurring alert predating the deployment. No alerts were muted.
+
+December 21, 17:19–17:22 UTC — Form decisions live on the source.
+
+The approved history starts at 2026-12-14T17:10:26Z. Dedicated ClickHouse
+has the five additive tables in deploy/identity-forms.sql. The inbound host
+adapter and existing reader can select form changes and commits only. No
+provider or client API table was overwritten. The API application still needs
+the independent consumer in docs/FORM_IDENTITY_API.md.
+
+Only backup 1.2.6-identity-forms, IP2Company scheduler 2.1.3-identity-forms
+and worker 1.2.14-identity-forms moved. Each old process exited 0 between
+jobs. The worker retained progress, scheduled backfill including daily page
+1182, and all replay offsets. The IP scheduler retained its job slots, replay
+and separate export cursor. No concurrent resolver, capture change or network
+recreation. New backup download verified at 17:19:50, raw cycle at 17:20:10,
+retention at 17:20:16. All 21 file binds matched. The first live worker cycle
+at 17:22:41 published 15 preferences and 130 form-only decisions, with 139
+historical batches still ready. The live snapshot fence read all three form
+versions in agreement. Full remote restore has not been verified.
+
 December 14, 20:03 UTC — Daily sweep complete and worker 1.2.13 verified.
 
 The original schedule completed daily:2026-12-14 at 20:03:19 UTC. The 1,395

@@ -183,13 +183,28 @@ def snapshot_fence():
     # Results/feed/commit tables need one quiet publication interval while the
     # native backup collects their parts. Capture continues; replay uses the
     # older ingest checkpoint already saved in this job.
-    outbox=ROOT/'state/change-feed-outbox'
-    if outbox.exists() and list(outbox.glob('*.json')):return None
-    value=ch("SELECT toString((SELECT max(result_version) FROM pixel.identity_results_v1)) results, "
-             "toString((SELECT max(result_version) FROM pixel.identity_changes_v1)) feed, "
-             "toString((SELECT max(version) FROM pixel.identity_change_commits_v1)) commits FORMAT JSONEachRow")
+    outboxes=[ROOT/'state/change-feed-outbox',ROOT/'state/form-change-outbox',ROOT/'state/form-return-outbox']
+    if any(next(directory.glob('*.json'),None) for directory in outboxes):return None
+    fields=("toString((SELECT max(result_version) FROM pixel.identity_results_v1)) results, "
+            "toString((SELECT max(result_version) FROM pixel.identity_changes_v1)) feed, "
+            "toString((SELECT max(version) FROM pixel.identity_change_commits_v1)) commits")
+    if (ROOT/'state/form-provider-cursor.json').exists():
+        fields+=(", toString((SELECT max(result_version) FROM pixel.identity_form_results_v1)) form_results, "
+                 "toString((SELECT max(result_version) FROM pixel.identity_form_changes_v1)) form_feed, "
+                 "toString((SELECT max(version) FROM pixel.identity_form_change_commits_v1)) form_commits")
+    if os.environ.get('IDENTITY_FORM_RETURNS_ENABLED')=='1':
+        fields+=(", toString((SELECT max(result_version) FROM pixel.identity_form_return_results_v1)) return_results, "
+                 "toString((SELECT max(result_version) FROM pixel.identity_form_return_changes_v1)) return_feed, "
+                 "toString((SELECT max(version) FROM pixel.identity_form_return_change_commits_v1)) return_commits, "
+                 "toString((SELECT max(version) FROM pixel.identity_form_return_progress_v1)) return_progress, "
+                 "toString((SELECT max(checked_at) FROM pixel.identity_form_browser_rules_v1)) return_rules")
+    value=ch("SELECT "+fields+" FORMAT JSONEachRow")
     fence=json.loads(value)
-    if outbox.exists() and list(outbox.glob('*.json')):return None
+    if any(next(directory.glob('*.json'),None) for directory in outboxes):return None
+    if 'form_commits' in fence and not fence['form_results']==fence['form_feed']==fence['form_commits']:return None
+    if os.environ.get('IDENTITY_FORM_RETURNS_ENABLED')=='1' and (
+        not all(k in fence for k in ('return_results','return_feed','return_commits','return_progress','return_rules'))
+        or not fence['return_results']==fence['return_feed']==fence['return_commits']):return None
     return fence
 
 def retire_native_job(active_file,job,status):
@@ -212,8 +227,12 @@ def database(bucket):
         # later operational archive's cursor without reconciliation.
         job['progress']=json.loads((ROOT/'state/progress.json').read_text())
         job['ingest_checkpoint']=json.loads((ROOT/'logs/ingest-checkpoint.json').read_text())
+        form_cursor=ROOT/'state/form-provider-cursor.json'
+        if form_cursor.exists():job['form_provider_cursor']=json.loads(form_cursor.read_text())
         job['snapshot_fence_before']=snapshot_fence()
         if job['snapshot_fence_before'] is None:raise RuntimeError('Publisher busy; postpone native snapshot')
+        if ('form_commits' in job['snapshot_fence_before']) != ('form_provider_cursor' in job):
+            raise RuntimeError('Form publisher activation changed during snapshot preparation')
         atomic(active_file,job)
     name=job['name'];destination="File('/var/lib/clickhouse/backups/"+name+"')"
     if not (NATIVE/name/'.backup').exists() or not job.get('snapshot_verified'):

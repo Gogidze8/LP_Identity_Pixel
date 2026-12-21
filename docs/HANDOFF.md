@@ -1,3 +1,27 @@
+### December 21, 18:22 UTC — Return worker deployed
+
+Worker `1.2.16-form-returns` replaced only the idle `1.2.15-bounded-forms` instance. The first return cycle saved 4,000 rules. It still had rules and historical windows to process at 18:23:38 UTC. Check `state/form-health.json` and `state/form-return-health.json` for current progress. The original form job must finish and acknowledge its batches before return coverage can advance across that time. A later form can change the person on that page and subsequent eligible visits. A provider change alone cannot move a remembered browser to a different person.
+
+Keep the fixed return start at 2026-12-14T17:10:26Z. Preserve the native browser-rule and return-progress tables, both form outboxes, independent provider cursor and existing replay checkpoints. The two publication streams have separate commit caps. See [source operations](FORM_IDENTITY.md) and [API instructions](FORM_IDENTITY_API.md). The API consumer is separate. All 18 monitored services were healthy, with no pending outbox files at the first check. Original daily backfill resumed from page 1247. No full remote recovery or standalone signoff.
+
+### December 21, 17:53 UTC — Return schema, adapter and backup guard
+
+The return tables and both read-only views are installed. Backup `1.2.7-form-returns` is live. It checks all three publication streams before a native snapshot. Operational download, raw processing, retention and a read-only guard check passed. The full remote database restore is still outstanding.
+
+At this point the actual worker was `1.2.15-bounded-forms`. The staged `1.2.16-form-returns` service can replace it only between jobs. Check the actual image, scheduler, outboxes and progress before operating. Do not start a parallel worker or edit checkpoints. The two-stream [API contract](FORM_IDENTITY_API.md) supersedes the earlier single-feed guide.
+
+### December 21, 17:37 UTC — Bounded worker live
+
+Worker `1.2.15-bounded-forms` replaced only `1.2.14-identity-forms` at 17:35:54 UTC in an idle gap. It reuses the same outbox and independent cursor. The worker groups at most four pending files and 1,000 distinct pages per publication, with the original 200-page database reads. Per-cycle logs include input events, publication count and publication time. The five-minute provider scan now uses explicit time bounds plus the original exclusive and inclusive cursor pairs. Exact results matched across 6,099 provider rows in three comparison windows.
+
+The first live cycle delivered 233 more choices. At 17:37:15 UTC it still had 131 ready batches and 6 waiting to settle. The initial journal replay verified 42,527 input events within the seven-day cutoff and 16 later events. Keep the form queue, provider yield alerts, clocks and outbox under observation. A single worker startup sample may predate the first completed form job. The persistent TD yield alert also occurred before the rollout.
+
+### December 21, 17:22 UTC — Form publication enabled
+
+Identity worker `1.2.14-identity-forms`, backup `1.2.6-identity-forms` and IP2Company scheduler `2.1.3-identity-forms` replaced only their idle predecessors. The previous images were `1.2.13-pair-reuse`, `1.2.5-progress-throughput` and `2.1.2-discovery`. Root Compose files now reflect the active jobs. Preserve the private handoff in `/var/lib/leadpipe-form-handoff`, both replay histories, independent IP export cursor, `state/form-provider-cursor.json`, pending outboxes, publication histories and all backfill state. Never run another exporter or resolver alongside the schedules.
+
+The authorized history began at 2026-12-14 17:10:26 UTC. The first automatic export picked up 37 events after the initial 42,543. At 17:22:41 the worker acknowledged its first 3 batches. Watch `state/form-health.json`, `logs/identity-forms.log` and `state/monitor.json` for backlog and errors. The monitor confirms persistent issues after two samples. See [source operations](FORM_IDENTITY.md) and [API handoff](FORM_IDENTITY_API.md). Feed grants are installed. Visitor projections remain the API team's work. No remote restore signoff.
+
 ### December 14, 20:03 UTC — Daily worker verification complete
 
 The 03:17 scheduled sweep completed at 20:03:19 without retries or a reset.
