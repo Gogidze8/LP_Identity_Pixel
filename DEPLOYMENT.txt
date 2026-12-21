@@ -1,3 +1,26 @@
+December 21, 20:37 UTC — Seven-day form and return backfill verified.
+
+The fixed window from December 14 17:10:26 UTC up to December 21 17:10:26 UTC
+has finished on worker 1.2.16-form-returns. The existing worker reached its
+settled target at 20:32:35 and 20:37:27 UTC. On the second check it covered
+through 19:30:15 UTC. No due form files, provider lag, pending rules or
+revisit remained. Newer files wait for the normal settling interval.
+
+Independent reconciliation found 19,338 observations on 10,206 eligible
+form pages. The week had 5,086 form-only identifications, 452 exact choices
+among multiple providers and 15,839 browser-based assignments. This includes
+72 changes or confirmations on a page with conflicting provider evidence.
+At 20:34 UTC the reader verified 5,664 form changes and 16,104 return changes
+including forward processing. No missing or duplicate versions. An independent
+replay reproduced all 16,104 assignments. The backup guard confirmed all three
+publication streams. Full remote restore remains unverified.
+
+No additional test-email filter or API deployment. No further service change.
+At 20:43 UTC all 18 services were healthy. After intermittent failed
+checks, bot guard passed its own scheduled 432 blocked and two browser
+probes without intervention. The TD provider yield warning for Fashion
+Fabrics Club was confirmed at 20:42 UTC. No form alert.
+
 December 21, 18:22–18:24 UTC — Return-visit worker live.
 
 Only the idle worker advanced to identity-pixel/app:1.2.16-form-returns.

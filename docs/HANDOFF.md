@@ -1,3 +1,11 @@
+### December 21, 20:37 UTC — Form and return history caught up
+
+The original seven days through December 21 at 17:10:26 UTC are complete. Worker `1.2.16-form-returns` reached the settled return target twice in succession. At 20:37:27 UTC the target and coverage both reached 19:30:15 UTC. The delay is intentional while the exporter, replays and page evidence settle. Keep the existing worker, progress, original start time and independent publication cursors.
+
+The source reproduced 10,206 form decisions and 16,104 return assignments including 265 after the fixed cutoff at the 20:34 check. In the fixed week 452 of 1,173 competing-provider pages had an exact form winner. Of 41,998 pages with unresolved inputs and no provider email, 622 used the form on that page and 1,764 used a remembered form. The underlying provider inputs retain their original status.
+
+The [API reader instructions](FORM_IDENTITY_API.md) still apply to both feeds. The consumer integration is separate. The additional test-address rules were evaluated offline only. Full remote restore remains unverified. At 20:43 UTC all 18 monitored containers were healthy. The guard passed its scheduled checks again after earlier failures. The separate TD yield warning for Fashion Fabrics Club was present at 20:42 UTC.
+
 ### December 21, 18:22 UTC — Return worker deployed
 
 Worker `1.2.16-form-returns` replaced only the idle `1.2.15-bounded-forms` instance. The first return cycle saved 4,000 rules. It still had rules and historical windows to process at 18:23:38 UTC. Check `state/form-health.json` and `state/form-return-health.json` for current progress. The original form job must finish and acknowledge its batches before return coverage can advance across that time. A later form can change the person on that page and subsequent eligible visits. A provider change alone cannot move a remembered browser to a different person.
