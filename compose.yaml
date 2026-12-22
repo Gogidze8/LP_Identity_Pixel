@@ -131,7 +131,7 @@ services:
     pids_limit: 256
   backup:
     logging: *logging
-    image: identity-pixel/backup:1.2.7-form-returns
+    image: identity-pixel/backup:1.2.8-primary
     build:
       context: .
       dockerfile: deploy/Dockerfile.identity-forms
@@ -153,6 +153,7 @@ services:
       BACKUP_RAW_RETENTION_DAYS: "7"
       BACKUP_MAX_AGE_HOURS: "36"
       IDENTITY_FORM_RETURNS_ENABLED: "1"
+      IDENTITY_PRIMARY_ENABLED: "1"
     volumes:
       - ./src:/project/src:ro
       - ./scripts:/project/scripts:ro
@@ -266,7 +267,7 @@ services:
       start_period: 90s
     logging: *logging
   worker:
-    image: identity-pixel/app:1.2.17-form-priority
+    image: identity-pixel/app:1.2.18-primary
     build:
       context: .
       dockerfile: deploy/Dockerfile.identity-forms
@@ -284,6 +285,7 @@ services:
     environment:
       IDENTITY_REQUIRE_READY: "1"
       IDENTITY_FORM_INBOX: /var/lib/identity-forms
+      IDENTITY_PRIMARY_START: "2026-12-22T09:50:00Z"
       IDENTITY_FORM_RETURN_START: "2026-12-14T17:10:26Z"
       INGEST_STATUS_PREFETCH: "1"
       IDENTITY_DAILY_PROFILE_REUSE: "1"

@@ -70,7 +70,10 @@ await Promise.all([
   if(process.env.IDENTITY_FORM_INBOX && deadline-Date.now()>90000) {
     const formCode=await run('identity-forms','src/form-resolver.mjs');
     if(formCode===0 && process.env.IDENTITY_FORM_RETURN_START && deadline-Date.now()>100000) {
-      await run('identity-form-returns','src/form-returns.mjs');
+      const returnCode=await run('identity-form-returns','src/form-returns.mjs');
+      if (!stopping && returnCode===0 && process.env.IDENTITY_PRIMARY_START && deadline-Date.now()>75000) {
+        await run('identity-primary','src/primary-resolver.mjs');
+      }
     }
   }
   while(!stopping && deadline-Date.now()>30000) {

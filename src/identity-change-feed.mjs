@@ -120,6 +120,11 @@ export function createReturnPublisher({ directory, query }) {
     'ip_form_return', 'pixel.identity_form_return_changes_v1', 'pixel.identity_form_return_change_commits_v1');
 }
 
+export function createPrimaryPublisher({ directory, query }) {
+  return publisher({ directory, query, resultTable: 'pixel.identity_primary_results_v1' },
+    'rktad', 'pixel.identity_primary_changes_v1', 'pixel.identity_primary_change_commits_v1');
+}
+
 function publisher({ directory, resultTable, query }, source, changes, commitsTable) {
   if (!directory || !/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(resultTable)
     || typeof query !== 'function') throw new Error('Invalid change-feed publisher configuration');
@@ -161,7 +166,7 @@ function publisher({ directory, resultTable, query }, source, changes, commitsTa
         // their clock after restart/restore so a clock rollback cannot replace
         // a newer graph-cache entry with an older revision. The aggregate
         // projection makes this a tiny read, without FINAL or a payload scan.
-        const clocks = source === 'ip_form' || source === 'ip_form_return' ? commits
+        const clocks = changes !== 'pixel.identity_changes_v1' ? commits
           : (await query('SELECT toString(max(version)) AS version FROM pixel.identity_resolution_checks_v1 FORMAT JSONEachRow'))
             .trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
         if (clocks.length !== 1 || !/^[0-9]{1,20}$/.test(String(clocks[0].version))) {

@@ -130,6 +130,21 @@ export function assessReturnOperations({cycle,exit_code,clocks}, previous, now=D
   return flags;
 }
 
+export const PRIMARY_CLOCK_SQL = "SELECT toString((SELECT max(result_version) FROM pixel.identity_primary_results_v1)) AS results,"
+  + " toString((SELECT max(result_version) FROM pixel.identity_primary_changes_v1)) AS feed,"
+  + " toString(max(version)) AS committed,count() AS commit_rows"
+  + " FROM pixel.identity_primary_change_commits_v1 FINAL WHERE source='rktad'";
+
+export function assessPrimary({cycle,clocks,exit_code},now=Date.now()) {
+  const flags=[];
+  if (exit_code!==0 || !Number.isSafeInteger(cycle?.finished_ms) || cycle.finished_ms>now || now-cycle.finished_ms>=1200000)
+    flags.push('primary_failed_or_stale');
+  if (Number(clocks?.commit_rows)!==1 || clocks.results!==clocks.feed || clocks.feed!==clocks.committed)
+    flags.push('primary_publication_inconsistent');
+  if (cycle?.oldest_ready_ms && cycle.covered_ms-cycle.oldest_ready_ms>1200000) flags.push('primary_backlog');
+  return flags;
+}
+
 async function hostRows(sql, config) {
   const body = await hostQuery(`${sql} SETTINGS readonly=1,max_threads=1,max_execution_time=15,max_memory_usage=1073741824 FORMAT JSONEachRow`, config);
   return body.trim() ? body.trim().split('\n').map(line => JSON.parse(line)) : [];
@@ -216,11 +231,20 @@ export async function main(env = process.env, { writeState = true } = {}) {
       flags.push(...assessReturnOperations(checked.returns,freshPrevious?previous.returns?.cycle:null));
     } catch { flags.push('form_returns_monitor_unavailable'); }
   }
+  if (env.IDENTITY_PRIMARY_START) {
+    try {
+      const cycle=JSON.parse(await readFile(path.join(directory,'primary-health.json'),'utf8'));
+      const scheduler=JSON.parse(await readFile(path.join(directory,'scheduler.json'),'utf8'));
+      const [clocks]=await hostRows(PRIMARY_CLOCK_SQL,config);
+      checked.primary={cycle,clocks,exit_code:scheduler.jobs['identity-primary']?.exit_code};
+      flags.push(...assessPrimary(checked.primary));
+    } catch { flags.push('primary_monitor_unavailable'); }
+  }
   const assessment = sustainedFlags(freshPrevious ? previous.counts : {}, flags);
   const result = { ...checked, ...assessment, flags, note: 'Unresolved counts are a rotating 128-key sample, not a backlog total. Provider comparisons are descriptive, not causal.' };
   if (writeState) await atomicState(file, result);
   console.log(JSON.stringify({ event: 'identity_operational_health', at: result.at, completed_until: checked.checkpoint?.completed_until, worker_status: checked.worker?.status,
-    sample: checked.sample, reads: checked.reads, publications: checked.publications, forms: checked.forms, returns: checked.returns,
+    sample: checked.sample, reads: checked.reads, publications: checked.publications, forms: checked.forms, returns: checked.returns, primary: checked.primary,
     flags, confirmed: assessment.confirmed, provider_changes: changes }));
   for (const flag of assessment.confirmed) console.error(`ALERT: identity: ${flag}`);
   if (assessment.confirmed.length) process.exitCode = 1;

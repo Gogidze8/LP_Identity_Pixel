@@ -183,7 +183,7 @@ def snapshot_fence():
     # Results/feed/commit tables need one quiet publication interval while the
     # native backup collects their parts. Capture continues; replay uses the
     # older ingest checkpoint already saved in this job.
-    outboxes=[ROOT/'state/change-feed-outbox',ROOT/'state/form-change-outbox',ROOT/'state/form-return-outbox']
+    outboxes=[ROOT/'state/change-feed-outbox',ROOT/'state/form-change-outbox',ROOT/'state/form-return-outbox',ROOT/'state/primary-outbox']
     if any(next(directory.glob('*.json'),None) for directory in outboxes):return None
     fields=("toString((SELECT max(result_version) FROM pixel.identity_results_v1)) results, "
             "toString((SELECT max(result_version) FROM pixel.identity_changes_v1)) feed, "
@@ -198,6 +198,12 @@ def snapshot_fence():
                  "toString((SELECT max(version) FROM pixel.identity_form_return_change_commits_v1)) return_commits, "
                  "toString((SELECT max(version) FROM pixel.identity_form_return_progress_v1)) return_progress, "
                  "toString((SELECT max(checked_at) FROM pixel.identity_form_browser_rules_v1)) return_rules")
+    if os.environ.get('IDENTITY_PRIMARY_ENABLED')=='1':
+        fields+=(", toString((SELECT max(result_version) FROM pixel.identity_primary_results_v1)) primary_results, "
+                 "toString((SELECT max(result_version) FROM pixel.identity_primary_changes_v1)) primary_feed, "
+                 "toString((SELECT max(version) FROM pixel.identity_primary_change_commits_v1)) primary_commits, "
+                 "toString((SELECT max(version) FROM pixel.identity_primary_progress_v1)) primary_progress, "
+                 "(SELECT max(JSONExtractBool(state,'busy')) FROM pixel.identity_primary_progress_v1 FINAL) primary_busy")
     value=ch("SELECT "+fields+" FORMAT JSONEachRow")
     fence=json.loads(value)
     if any(next(directory.glob('*.json'),None) for directory in outboxes):return None
@@ -205,6 +211,9 @@ def snapshot_fence():
     if os.environ.get('IDENTITY_FORM_RETURNS_ENABLED')=='1' and (
         not all(k in fence for k in ('return_results','return_feed','return_commits','return_progress','return_rules'))
         or not fence['return_results']==fence['return_feed']==fence['return_commits']):return None
+    if os.environ.get('IDENTITY_PRIMARY_ENABLED')=='1' and (
+        not all(k in fence for k in ('primary_results','primary_feed','primary_commits','primary_progress','primary_busy'))
+        or fence['primary_busy'] or not fence['primary_results']==fence['primary_feed']==fence['primary_commits']):return None
     return fence
 
 def retire_native_job(active_file,job,status):

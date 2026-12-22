@@ -1,3 +1,63 @@
+December 22, 11:10 UTC — Prepared primary bridge live on the source.
+
+The previous backfill slice succeeded at 11:10:16 UTC. The scheduler
+started the next enrichment pass immediately. It was stopped before
+publication and exited cleanly. The replay file, resolver progress,
+form cursor, both backfill checkpoints and scheduling state remained
+byte-identical. All outboxes were empty. The only worker started as
+identity-pixel/app:1.2.18-primary at 11:10:41 UTC and the incremental
+pass completed through 11:08:42 UTC. Ingest, forms, returns and primary
+passed. Other containers stayed up during the switch.
+
+The first primary pass finished at 11:11:58 UTC in 7.76 seconds. It
+read 1,986 changes and published 192 distinct page revisions, leaving
+zero ready and 921 waiting for settled coverage through later intervals.
+The coverage boundary was 10:05:35.515 UTC. There were 99 single-email
+provider decisions, seven direct forms, 25 form returns, 43 held conflicts
+and 18 without an address. One of 44 competing pages used a remembered
+form. All seven direct and 25 return emails matched. The first production
+batch contained no same-profile merges. All 108 verified browser scopes
+had at most one selected email. This sample cannot establish accuracy.
+
+All three primary publication versions matched, the guard passed, the
+host returned the same 192 IDs, and all 18 containers were healthy.
+Twelve warm full-page host queries with discarded output took 19.5 ms
+median and 25 ms maximum. This measures the local database path only.
+The pre-existing lower identification rate and provider yield warnings
+were still visible at startup. The API consumer remains separate.
+
+Identity backup 1.2.8-primary started at 11:02:11 UTC after a quiet native
+backup check. Its read-only snapshot guard verified all three new clocks
+at zero before first use. The original provider, form and return services,
+source data, cursors, grants and clocks remain in place. No additional
+scheduler or resolver runs. The API application has not switched readers.
+
+The additive migrations were applied in this order on the dedicated
+ClickHouse and then on the inbound host.
+  deploy/identity-primary.sql
+  deploy/identity-primary-reader.sql
+  deploy/host-identity-primary-compat.sql
+The five host tables have SELECT grants only for the existing API reader.
+Keep the private candidates, browser mapping, history, scores and progress
+inside dedicated ClickHouse. No change to capture or browser behavior.
+
+The new feed starts with loaders at or after 2026-12-22T09:50:00Z.
+This separate comparison window begins after the last legacy mismatch.
+No existing historical decisions were rewritten. Publication waits for
+return coverage. Consumer guidance and recovery are in docs/PRIMARY_BRIDGE.md.
+A rollback must preserve the new clocks, pending keys and primary outbox.
+Keep the backup guard active. Full remote restore remains unverified.
+
+Tests passed in isolation, including 254 Node, 38 Python and 19 ClickHouse
+fixture checks. On 1,000 synthetic pages with competing provider emails,
+500 complete same-profile cases collapsed and 500 unverified splits were
+held. Processing took 1.02 to 1.16 seconds in the paired runs. On those
+pages the reader took 28 to 29 ms median for 2,000 raw changes and 14 ms
+for 1,000 prepared changes. Local adapter reads of 500 prepared changes
+took 16 to 19 ms at p95. This excludes real traffic, shared storage delays,
+and settling time. A local backup/restore, cursor pagination, access checks,
+lost acknowledgments and later corrections passed.
+
 December 22, 10:39 UTC — Form priority deployed on the single worker.
 
 The idle 1.2.16-form-returns worker exited cleanly. The replacement

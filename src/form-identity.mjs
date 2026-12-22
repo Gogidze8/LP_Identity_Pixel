@@ -86,7 +86,7 @@ export function verifiedBrowserVisit(events, forms = []) {
   return { scope, loader_ms: loader.received_ms, post_ms: Math.min(...posts.map(p => p.received_ms)) };
 }
 
-function expectedResults(posts) {
+export function expectedResults(posts) {
   const ids = new Set();
   for (const post of posts) {
     if (post.tag === 'h' && !post.md5 && !post.sha256) continue;

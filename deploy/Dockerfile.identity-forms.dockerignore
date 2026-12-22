@@ -12,3 +12,6 @@
 !scripts/worker.mjs
 !scripts/healthcheck.mjs
 !scripts/identity_health.mjs
+!src/primary-policy.mjs
+!src/primary-store.mjs
+!src/primary-resolver.mjs

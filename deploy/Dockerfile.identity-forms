@@ -5,3 +5,4 @@ FROM identity-pixel/app:1.2.13-pair-reuse AS worker
 COPY --chown=node:node src/identity-enrich.mjs src/identity-change-feed.mjs src/form-identity.mjs src/form-identity-store.mjs src/form-resolver.mjs ./src/
 COPY --chown=node:node src/form-returns.mjs src/form-return-store.mjs ./src/
 COPY --chown=node:node scripts/worker.mjs scripts/healthcheck.mjs scripts/identity_health.mjs ./scripts/
+COPY --chown=node:node src/primary-policy.mjs src/primary-store.mjs src/primary-resolver.mjs ./src/

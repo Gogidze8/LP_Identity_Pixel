@@ -6,6 +6,22 @@ spec=importlib.util.spec_from_file_location('backup',os.environ.get('IDENTITY_BA
 backup=importlib.util.module_from_spec(spec);spec.loader.exec_module(backup)
 
 class BackupRecoveryTests(unittest.TestCase):
+ def test_primary_fence_requires_consistent_publications_and_quiet_state(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory)
+   with patch.object(backup,'ROOT',root),patch.object(backup,'ch') as query,patch.dict(os.environ,{'IDENTITY_PRIMARY_ENABLED':'1'}):
+    row=dict(primary_results='8',primary_feed='8',primary_commits='8',primary_progress='10',primary_busy=False)
+    for partial in [{},dict(row,primary_busy=True),dict(row,primary_commits='7')]:
+     query.return_value=json.dumps(partial)
+     self.assertIsNone(backup.snapshot_fence())
+    query.return_value=json.dumps(row)
+    self.assertEqual(backup.snapshot_fence(),row)
+    self.assertIn('identity_primary_progress_v1',query.call_args.args[0])
+    pending=root/'state/primary-outbox'
+    pending.mkdir(parents=True)
+    (pending/'pending.json').write_text('{}')
+    self.assertIsNone(backup.snapshot_fence())
+
  def test_return_snapshot_checks_private_cursor_and_both_published_frontiers(self):
   with tempfile.TemporaryDirectory() as directory:
    root=Path(directory)
