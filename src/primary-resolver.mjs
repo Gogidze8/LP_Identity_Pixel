@@ -37,7 +37,7 @@ function output(page) {
   return {source:'rktad',source_result_id:primaryId(page),...key(page),status:w?'success':'not_found',
     canonical_sha256:w?.canonical_sha256??null,profile_pid_all:w?.profile_pid_all??null,
     observed_at:w?.observed_at??stamp(page.time),loader_observed_at:w?.loader_observed_at??stamp(page.time),
-    confidence:w?.confidence??null,payload};
+    confidence:page.reason==='agreement'||page.reason.startsWith('rank_') ? null : w?.confidence??null,payload};
 }
 
 function summary(page) {
@@ -116,14 +116,14 @@ async function reconcile(db,{fresh,decisions},caps,version,publish,stats) {
   stats.withdrawals+=changes.filter(r=>r.status!=='success' && current.get(r.source_result_id)?.status==='success').length;
 }
 
-export async function runPrimary({db,stateDir,start,covered,now=Date.now,limit=4000,batch=1000}) {
-  if (!timeOk(start) || !timeOk(covered) || covered>now() || start>now()
+export async function runPrimary({db,stateDir,start,covered,preview=covered,now=Date.now,limit=4000,batch=1000}) {
+  if (!timeOk(start) || !timeOk(covered) || !timeOk(preview) || preview<covered || preview>now() || start>now()
     || !Number.isInteger(limit) || limit<1 || limit>10000 || !Number.isInteger(batch) || batch<1 || batch>1500) throw new Error('Invalid primary window');
   const publisher=createPrimaryPublisher({query:db.query,directory:path.join(stateDir,'primary-outbox')});
   let clock=await publisher.initialize();
   const saved=await db.progress();
   if (!saved && clock!==0n) throw new Error('Lost primary cursor');
-  const state=saved||{start,cursors:{},pending:[],version:'0'};
+  const state=saved||{start,ranked:true,cursors:{},pending:[],version:'0'};
   if (state.start!==start || state.pending.some(p=>!isPage(p)||!timeOk(p.loader_ms)||!timeOk(p.due))) throw new Error('Invalid primary progress');
   const save=async busy=>{
     state.version=tick(state.version,now);
@@ -134,11 +134,26 @@ export async function runPrimary({db,stateDir,start,covered,now=Date.now,limit=4
   const pending=new Map(state.pending.map(p=>[pageKey(p),p]));
   const floor={us:String(BigInt(start)*1000n),id:''};
   let catchingUp=false;
-  if (saved && !saved.busy && !state.pending.some(p=>p.due<covered)
+  const eligible=p=>p.due<covered || (!p.early && p.due<preview);
+  const counts=ready=>{
+    const review=[...pending.values()].filter(p=>p.early && p.due>=covered).length;
+    return {covered_ms:covered,preview_ms:preview,ready,awaiting_review:review,waiting:pending.size-ready-review};
+  };
+  if (saved && state.ranked && !saved.busy && !state.pending.some(eligible)
     && feeds.every(([s])=>state.cursors[s] ? !later(state.cursors[s],caps[s]) && !later(caps[s],state.cursors[s]) : later(floor,caps[s]))) {
-    return {...stats,covered_ms:covered,ready:0,waiting:pending.size,catching_up:false,oldest_ready_ms:null};
+    return {...stats,...counts(0),catching_up:false,oldest_ready_ms:null};
   }
   await save(true);
+  if (!state.ranked) {
+    const held=await db.held();
+    for (const row of held) {
+      const loader_ms=Number(row.loader_ms);
+      if (!isPage(row)||!timeOk(loader_ms)) throw new Error('Invalid held page');
+      if (!pending.has(pageKey(row))) pending.set(pageKey(row),{...key(row),loader_ms,due:loader_ms});
+    }
+    state.ranked=held.length<200;
+    stats.reconsidered=held.length;
+  }
   for (const feed of feeds) {
     const [source]=feed;
     const cursor=state.cursors[source]||floor;
@@ -166,7 +181,7 @@ export async function runPrimary({db,stateDir,start,covered,now=Date.now,limit=4
   // removed until publication, current rows and private scores are durable.
   state.pending=[...pending.values()];
   if (state.pending.length>100000) throw new Error('Primary queue capacity');
-  const ready=state.pending.filter(p=>p.due<covered).sort((a,b)=>a.loader_ms-b.loader_ms);
+  const ready=state.pending.filter(eligible).sort((a,b)=>Number(!!a.early)-Number(!!b.early)||a.loader_ms-b.loader_ms);
   const pages=catchingUp?[]:ready.slice(0,batch);
   if (pages.length) {
     await save(true);
@@ -179,12 +194,21 @@ export async function runPrimary({db,stateDir,start,covered,now=Date.now,limit=4
       }
       await publisher.publish(rows);
     },stats);
-    for (const p of pages) pending.delete(pageKey(p));
+    // A provisional page stays queued for final review. Any upstream
+    // revision replaces its pending entry and triggers a new early pass.
+    stats.early=0;
+    for (const p of pages) {
+      if (p.due<covered) pending.delete(pageKey(p));
+      else {
+        pending.set(pageKey(p),{...p,early:true});
+        stats.early++;
+      }
+    }
     state.pending=[...pending.values()];
     stats.processed=pages.length;
   }
   await save(false);
-  return {...stats,covered_ms:covered,ready:ready.length-pages.length,waiting:pending.size-ready.length+pages.length,
+  return {...stats,...counts(ready.length-pages.length),
     catching_up:catchingUp,oldest_ready_ms:ready[pages.length]?.loader_ms??null};
 }
 
@@ -203,7 +227,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const db=Object.fromEntries(Object.entries(store).map(([name,fn])=>[name,async(...args)=>{
       phase=name;const result=await fn(...args);phase='derive';return result;
     }]));
-    const stats=await runPrimary({db,stateDir:'/app/state',start:Date.parse(process.env.IDENTITY_PRIMARY_START),covered:returns.covered_ms});
+    const stats=await runPrimary({db,stateDir:'/app/state',start:Date.parse(process.env.IDENTITY_PRIMARY_START),covered:returns.covered_ms,
+      preview:returns.preview_ms??returns.covered_ms});
     const report={event:'identity_primary_cycle',...stats,elapsed_ms:Date.now()-started,finished_ms:Date.now()};
     await atomicObservation('/app/state/primary-health.json',report);
     console.log(JSON.stringify(report));

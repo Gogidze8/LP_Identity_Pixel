@@ -1,3 +1,44 @@
+December 22, 12:19 UTC — Early publication verification.
+
+The second pass processed 934 pages in 23.03 seconds. No eligible work
+remained. 32 pages awaited inputs and 1,474 awaited final review. All
+18 containers were healthy. Of 503 competing pages across 67 pixels, 501
+had a selection. Two remained unverified. All 456 ranked and agreement
+choices followed the vote rule. All 88 direct and 169 remembered form
+selections matched. 2,755 unique current pages, 2,413 successes, no bad
+IDs, no bad payload emails and all primary clocks equal. Seven of 1,463
+browser scopes without forms had multiple emails across their pages.
+This is one choice per page, with persistent identity reserved for forms.
+
+For the first 73 successful new pages after the switch, loader to feed
+emission measured 268 seconds median and 355 seconds p95 compared with
+3,980 and 4,544 seconds over 779 earlier successes. By cycle completion,
+the 73 measured 289 seconds median and 376 seconds p95. Excludes remote
+API polling. This is an early sample. Monitoring still shows five yield
+alerts and the separate identification report is below baseline.
+
+December 22, 12:12 UTC — Early publication and provider voting live.
+
+The previous backfill slice finished successfully at 12:12:37 UTC.
+The idle worker exited cleanly. All six file checkpoints were identical
+across the stop and four outboxes were empty. Only the worker was replaced.
+identity-pixel/app:1.2.19-fast-primary started at 12:12:40 UTC. All
+17 other Pixel and IP2Company containers stayed up. The original schedule,
+provider feed, ingress, backup and reader schema are unchanged. Direct form
+and remembered return decisions can now be published earlier as revisions.
+
+The 12:15:13 UTC cycle rechecked all 196 held primary conflicts from
+the existing 09:50 loader boundary. Under the same IDs, 28 became
+successes by provider agreement, 125 by LI and 42 by TD. One ambiguous
+visit with two loaders and two browser IDs remained unverified. Matches
+are estimates. See docs/PRIMARY_BRIDGE.md for the accuracy comparison.
+The worker processed 1,000 pages in 15.91 seconds including 710 early
+reviews. 662 more were eligible for the next pass. Results, changes and
+commit versions agreed. The check of 55 direct and 131 remembered
+choices matched all source addresses. The five provider yield flags
+and separate identification report still require monitoring. The remote
+API application's use of primary mode has not been verified.
+
 December 22, 11:10 UTC — Prepared primary bridge live on the source.
 
 The previous backfill slice succeeded at 11:10:16 UTC. The scheduler

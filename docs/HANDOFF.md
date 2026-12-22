@@ -1,3 +1,15 @@
+### December 22, 12:12 UTC — Early primary decisions and provider votes
+
+Worker `1.2.19-fast-primary` supersedes the earlier policy below. The switch took place between slices with unchanged checkpoints. No consumer schema changes. The first cycle reissued 195 of 196 old conflicts as successes and kept one unbound page unresolved. It used the existing primary feed start. The earlier raw history stays intact. See [the bridge guide](PRIMARY_BRIDGE.md) for ranking evidence, limitations and reader behavior.
+
+Direct forms and same-browser form memory take precedence. Two independent legs agreeing on the same address win a provider split. Otherwise use LI, then TD, then FXF. Estimates stay local to the page. A different page without a form can select a different person on the same browser. Preserve API deduplication and verified direct identities. Apply later revisions to the same page, including corrections between two successes and withdrawals. The remote application switch is unverified.
+
+The new form and return timing also applies to the separate form and return feeds. Preserve `state/form-provider-cursor.json`, pending form files, outboxes and primary progress. The original settled coverage is still the recovery boundary. In `state/primary-health.json` an early decision stays in `awaiting_review` until the mature pass. Check `ready` separately for eligible but unfinished work. Storage remains variable. Initial form processing spent 45.11 seconds publishing two batches. Inspect existing yield and identification alerts separately.
+
+By 12:19 UTC the initial queue had drained. 32 pages still awaited input coverage and 1,474 were in the normal review window. The feed selected 501 of 503 competing pages with zero discrepancies in the 456 votes and fallbacks. Seven of 1,463 scopes without forms saw different addresses across pages. Loader to emission median was 268 seconds for the first 73 fresh successes. The earlier median was 3,980 seconds. All 18 containers were healthy. Five provider yield flags and the identification report warning remained.
+
+Validation passed 256 Node tests, 38 Python tests and two isolated ClickHouse runs covering voting, lost acknowledgments, withdrawal before settlement, stable IDs, migration, both reader paths and local backup checks. No full remote restore was attempted.
+
 ### December 22, 11:10 UTC — Prepared primary feed
 
 Backup `1.2.8-primary` and worker `1.2.18-primary` are live. The five read-only adapter tables are available. The [primary bridge guide](PRIMARY_BRIDGE.md) covers the API table substitutions, independent cursor, verified direct identity priority, session reconciliation, rollbacks and tests. The API application remains on its existing path. The earlier form and return instructions apply to readers that continue to consume the separate feeds. Avoid applying those instructions a second time to primary decisions.

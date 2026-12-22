@@ -142,8 +142,9 @@ async function scanWindow(store, from, end) {
   return { changes,verified,assigned,switches,examined:keys.size };
 }
 
-export async function runReturns({store,stateDir,startMs,endMs,now=Date.now,budgetMs=45000}) {
-  if (!Number.isSafeInteger(startMs)||startMs<1e12||!Number.isSafeInteger(endMs)||endMs>now()||endMs<0) throw new Error('Invalid return range');
+export async function runReturns({store,stateDir,startMs,endMs,previewMs=0,now=Date.now,budgetMs=45000}) {
+  if (!Number.isSafeInteger(startMs)||startMs<1e12||!Number.isSafeInteger(endMs)||endMs>now()||endMs<0
+    ||!Number.isSafeInteger(previewMs)||previewMs<0||previewMs>now()) throw new Error('Invalid return range');
   const deadline=now()+budgetMs;
   const publisher=createReturnPublisher({directory:path.join(stateDir,'form-return-outbox'),query:store.query});
   let version=await publisher.initialize();
@@ -183,9 +184,12 @@ export async function runReturns({store,stateDir,startMs,endMs,now=Date.now,budg
   }
   // The pending input range is never skipped. Rescans keep the original
   // high watermark and have a separate, restartable low position.
-  let step=2*3600000;
-  while (!pending && activeFrom()<endMs && now()<deadline && stats.windows<24) {
-    const from=activeFrom(),end=Math.min(endMs,from+step);
+  // Rescan the open interval each cycle. Only the original settled
+  // watermark is durable, so late forms can still correct every return.
+  const target=Math.max(endMs,previewMs);
+  let scan=activeFrom(),step=2*3600000;
+  while (!pending && scan<target && now()<deadline && stats.windows<24) {
+    const from=scan,end=Math.min(target,from+step);
     const slice=await scanWindow(store,from,end);
     if (!slice) {
       if (step<=1000) throw new Error('Oversized return interval');
@@ -203,12 +207,15 @@ export async function runReturns({store,stateDir,startMs,endMs,now=Date.now,budg
       await publisher.publish(slice.changes);
       stats.published+=slice.changes.length;
     }
-    await save({covered_ms:Math.max(cursor.covered_ms,end),revisit_ms:end<cursor.covered_ms?end:0});
+    const stable=Math.min(end,endMs);
+    if (stable>activeFrom()) await save({covered_ms:Math.max(cursor.covered_ms,stable),
+      revisit_ms:stable<cursor.covered_ms?stable:0});
+    scan=end;
     for (const k of ['verified','assigned','examined','switches']) stats[k]+=slice[k];
     stats.windows++;
     if (slice.examined<250) step=Math.min(2*3600000,step*2);
   }
-  return {...stats,covered_ms:cursor.covered_ms,revisit_ms:cursor.revisit_ms,target_ms:endMs,
+  return {...stats,preview_ms:Math.max(cursor.covered_ms,scan),covered_ms:cursor.covered_ms,revisit_ms:cursor.revisit_ms,target_ms:endMs,
     pending_rules:pending,backlog:pending||Boolean(cursor.revisit_ms)||activeFrom()<endMs,waiting_on_forms:endMs===0};
 }
 
@@ -224,11 +231,13 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const forms=JSON.parse(await readFile('/app/state/form-health.json','utf8'));
     if (Date.now()-forms.finished_ms>180000) throw new Error('Stale form cycle');
     const endMs=await settledReturnEnd(process.env.IDENTITY_FORM_INBOX,forms);
+    const previewMs=forms.preview_through_ms===undefined ? 0
+      : Math.min(forms.preview_through_ms,forms.completed_ms,forms.through_ms,Date.now());
     const db=returnStore(formStore({...config,hostQueryTimeoutMs:25000,sourceQueryTimeoutMs:25000}));
     const store=Object.fromEntries(Object.entries(db).map(([name,fn])=>[name,async(...args)=>{
       phase=name;const result=await fn(...args);phase='resolve';return result;
     }]));
-    const stats=await runReturns({store,stateDir:'/app/state',startMs:Date.parse(process.env.IDENTITY_FORM_RETURN_START),endMs});
+    const stats=await runReturns({store,stateDir:'/app/state',startMs:Date.parse(process.env.IDENTITY_FORM_RETURN_START),endMs,previewMs});
     const report={event:'identity_form_return_cycle',at:new Date().toISOString(),...stats,
       elapsed_ms:Date.now()-started,finished_ms:Date.now()};
     await atomicObservation('/app/state/form-return-health.json',report);

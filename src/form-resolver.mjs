@@ -219,7 +219,7 @@ async function readCursor(file, store, frontier, revision) {
   return state;
 }
 
-export async function runForms({ inbox, stateDir, store, completedMs, revision, now = Date.now, budgetMs = 45000 }) {
+export async function runForms({ inbox, stateDir, store, completedMs, revision, fast = false, now = Date.now, budgetMs = 45000 }) {
   const deadline = now() + budgetMs;
   const info = await lstat(inbox);
   if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)
@@ -255,7 +255,10 @@ export async function runForms({ inbox, stateDir, store, completedMs, revision, 
       }
     }
   };
-  const context = { store, cutoff, publish, stats };
+  // The initial decision may use fully replayed inputs immediately.
+  // Keep the original watermark and files for the later settlement pass.
+  const horizon=fast ? cutoff+VISIT_MS : cutoff;
+  const context = { store, cutoff:horizon, publish, stats };
   // Read the watermark before listing files. Keep the original private bytes
   // until both input streams have passed the full page window.
   const names = await readdir(inbox);
@@ -276,7 +279,10 @@ export async function runForms({ inbox, stateDir, store, completedMs, revision, 
     const [, latest, earliest, checksum] = staged.exec(name);
     return { file: path.join(inbox, name), latest: Number(latest), earliest: Number(earliest), checksum };
   });
-  const ready = pending.filter(item => item.latest <= cutoff);
+  const previewed=new Set(fast ? state.previews||[] : []);
+  const mature=pending.filter(item=>item.latest<=cutoff);
+  const recent=pending.filter(item=>item.latest>cutoff && item.latest<=horizon && !previewed.has(item.checksum));
+  const ready=[...mature,...recent];
   const completed = new Set();
   async function processBatch(first) {
     const read = async item => {
@@ -308,6 +314,11 @@ export async function runForms({ inbox, stateDir, store, completedMs, revision, 
     }
     await resolvePages(keys, context, grouped(neighbors));
     for (const item of due) {
+      if (item.latest>cutoff) {
+        previewed.add(item.checksum);
+        stats.previewed=(stats.previewed||0)+1;
+        continue;
+      }
       await unlink(item.file);
       await syncDirectory(inbox);
       completed.add(item);
@@ -315,11 +326,12 @@ export async function runForms({ inbox, stateDir, store, completedMs, revision, 
     }
     stats.input_events = (stats.input_events || 0) + rows.length;
   }
-  // Keep the most recent settled pages moving during historical intake. A
+  // Give the newest ready batch a slot alongside older work. A
   // later batch also reads its older neighbors before applying any choice.
   if (ready.length && now() < deadline) await processBatch(ready.pop());
   // New provider successes, withdrawals and corrections can invalidate a former
   // choice even when no new form arrived. Never move the original feed cursor.
+  let cursorChanged=false;
   if (now() < deadline && before(state.provider, frontier)) {
     const changes = await store.providerChanges(state.provider, frontier);
     const last = changes.at(-1);
@@ -327,7 +339,7 @@ export async function runForms({ inbox, stateDir, store, completedMs, revision, 
     await resolvePages(uniqueKeys(changes), context);
     state.provider = cursorOf(last);
     stats.provider_changes = changes.length;
-    await atomicState(cursorFile, state);
+    cursorChanged=true;
   }
   // Work from the oldest remaining batch within the existing worker slot.
   while (ready.length && now() < deadline && stats.acknowledged < 32) await processBatch(ready.shift());
@@ -339,9 +351,22 @@ export async function runForms({ inbox, stateDir, store, completedMs, revision, 
     await resolvePages(slice, context);
     state.refresh = slice.length === 100 ? { revision, after: slice.at(-1) } : null;
     if (!state.refresh) state.revision = revision;
-    await atomicState(cursorFile, state);
+    cursorChanged=true;
     stats.rechecked = slice.length;
   }
+  if (fast) {
+    const previews=[];
+    let throughMs=horizon;
+    for (const item of pending) {
+      if (completed.has(item)) continue;
+      if (previewed.has(item.checksum)) previews.push(item.checksum);
+      else throughMs=Math.min(throughMs,item.earliest-1);
+    }
+    if (JSON.stringify(previews)!==JSON.stringify(state.previews)) cursorChanged=true;
+    state.previews=previews;
+    if (!before(state.provider,frontier)) stats.preview_through_ms=throughMs;
+  }
+  if (cursorChanged) await atomicState(cursorFile,state);
   return { ...stats, backlog: ready.length > 0, ready_batches: ready.length,
     waiting_batches: pending.length - stats.acknowledged - ready.length,
     oldest_ready_ms: ready[0]?.earliest ?? null, provider_lag: before(state.provider, frontier),
@@ -373,7 +398,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       return value;
     }]));
     phase = 'handoff';
-    const stats = await runForms({ inbox: process.env.IDENTITY_FORM_INBOX, stateDir: '/app/state',
+    const stats = await runForms({ fast:Boolean(process.env.IDENTITY_PRIMARY_START), inbox: process.env.IDENTITY_FORM_INBOX, stateDir: '/app/state',
       completedMs: Math.min(horizon, Date.parse(progress.completed_until)), revision: config.referenceRevision, store });
     phase = 'health';
     const report = { event: 'identity_form_cycle', at: new Date().toISOString(), ...stats,

@@ -296,3 +296,26 @@ test('group intake caps a late slot at one file and resumes the remainder in ord
   assert.equal(rest.ready_batches, 0);
   assert.equal(f.published.length, 25);
 });
+
+test('early typed choice is revised on submission and rechecked without duplicate publication', async t=>{
+  const f=await fixture(t);
+  const typed=f.form('typed@example.org'), submitted=f.form('corrected@example.org',true,280000);
+  await f.offer([typed]);
+  await f.watermark(start+300000);
+  const fast=()=>f.run({fast:true});
+  const first=await fast();
+  assert.equal(first.previewed,1);
+  assert.equal(first.acknowledged,0);
+  assert.equal(first.preview_through_ms,start+300000);
+  assert.equal(f.published[0].payload.email,typed.email);
+  assert.equal((await fast()).published,0);
+  await f.offer([submitted]);
+  assert.equal((await fast()).published,1);
+  assert.equal(f.published[1].payload.email,submitted.email);
+  assert.equal(f.published[1].source_result_id,f.published[0].source_result_id);
+  await f.watermark(now);
+  const settled=await fast();
+  assert.equal(settled.acknowledged,2);
+  assert.equal(settled.published,0);
+  assert.deepEqual(await readdir(f.inbox),['through.json']);
+});

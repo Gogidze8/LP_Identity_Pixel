@@ -301,6 +301,11 @@ const lost={...rdb,query:async(q,body)=>{
 await assert.rejects(returnRun({store:lost}),/injected return/);
 assert.equal((await rdb.progress()).covered_ms,start);
 assert.equal(String((await select("SELECT version FROM pixel.identity_form_return_change_commits_v1 FINAL"))[0].version),'0');
+const preview=await returnRun({endMs:start,previewMs:start+1200000});
+assert.equal(preview.covered_ms,start);
+assert.equal(preview.preview_ms,start+1200000);
+assert.equal(preview.published,0);
+assert.equal((await rdb.progress()).covered_ms,start);
 const restarted=await returnRun();
 assert.equal(restarted.covered_ms,start+1200000);
 assert.equal(restarted.published,0);

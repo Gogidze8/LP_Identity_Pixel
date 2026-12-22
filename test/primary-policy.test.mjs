@@ -32,28 +32,41 @@ test('requires complete shared profile evidence and a verified browser for alias
   const one=row(li,a,pid),two=row(fxf,b,pid);
   assert.equal(input([one,two]).reason,'alias');
   assert.equal(input([one,two]).winner.source_result_id,input([two,one]).winner.source_result_id);
-  for(const rows of [[one,y],[x,y],[one,row(fxf,b,'2'.repeat(32))],[one,{...two,payload:{email:a}}]]) assert.equal(input(rows).winner,null);
+  for(const rows of [[one,y],[x,y],[one,row(fxf,b,'2'.repeat(32))]]) assert.equal(input(rows).reason,'agreement');
+  assert.equal(input([one,{...two,payload:{email:a}}]).winner,null);
   assert.equal(input([one,two],[loader,li,{...fxf,browser_key:digest('other')}]).winner,null);
   assert.equal(input([x]).reason,'incomplete');
   assert.equal(input([x,{...y,status:'error'}]).winner,null);
 });
-test('majority and repeated addresses are measurements only, labels arrive strictly later',()=>{
+test('two independent votes beat LI, then LI beats TD and TD beats FXF',()=>{
+  const c='c@sample.test',third=makePost('td',c),z=row(third,c);
+  const two=input([x,y],[loader,li,li,fxf,makePost('td',b)]);
+  assert.equal(two.reason,'agreement');
+  assert.equal(two.winner,y);
+  const three=input([y,z,x],[loader,fxf,third,li]);
+  assert.equal(three.reason,'rank_li');
+  assert.equal(three.winner,x);
+  assert.equal(input([y,z],[loader,fxf,third]).winner,z);
+  assert.equal(input([x,y],[loader,li,makePost('li',b),fxf]).reason,'rank_fxf');
+  assert.equal(input([x,y],[loader,li,makePost('li',b)]).reason,'ambiguous_votes');
+});
+test('majority wins, repetition is measured and labels arrive strictly later',()=>{
   const label={...unique,label:digest(a),reason:'form'};
   const decisions=timeline([visit(label,4),visit(split,3),visit(unique,2),visit(unique,1)]);
   assert.equal(decisions[2].agreement,'li+td');
   assert.equal(decisions[2].repeat,digest(a));
-  assert.equal(decisions[2].winner,null);
+  assert.equal(decisions[2].winner,x);
   assert.equal(decisions[3].previous.consensus,digest(a));
   assert.equal(decisions[3].previous.repeat,digest(a));
   assert.equal(timeline([visit(split,1),visit(label,1+86400001)])[1].previous,null);
-  assert.equal(timeline([visit(unique,1),visit(unique,2),visit(split,2)]).find(r=>r.reason==='conflict').repeat,'');
+  assert.equal(timeline([visit(unique,1),visit(unique,2),visit(split,2)]).find(r=>r.reason==='agreement').repeat,'');
 });
-test('a provider cannot switch the browser, a form can and nothing changes earlier pages',()=>{
+test('provider-only estimates apply per page and never override explicit form and return decisions',()=>{
   const other=input([y],[loader,fxf]);
   const pages=timeline([visit(unique,1),visit(other,2),visit({...other,reason:'form'},3),visit(unique,4),
     visit({...other,reason:'return'},5),visit(other,6)]);
-  assert.deepEqual(pages.map(r=>r.winner?.canonical_sha256??null),[digest(a),null,digest(b),null,digest(b),digest(b)]);
-  assert.ok(timeline([visit(unique,1),visit(other,1)]).every(r=>!r.winner));
+  assert.deepEqual(pages.map(r=>r.winner?.canonical_sha256??null),[a,b,b,a,b,b].map(digest));
+  assert.ok(timeline([visit(unique,1),visit(other,1)]).every(r=>r.winner));
   assert.throws(()=>timeline([unique,{...other,scope:digest('other')}]),/Mixed/);
   assert.notEqual(primaryId(key),primaryId({...key,source_pixel_id:randomUUID()}));
 });

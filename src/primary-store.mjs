@@ -32,6 +32,10 @@ export function primaryStore(db) {
       return null;
     },
     save:({version,...state})=>write('progress',[{id:1,state:JSON.stringify(state),version}]),
+    // Previous policy held verified splits. Once reconsidered, each row
+    // receives a new reason and leaves this bounded migration query.
+    held:()=>select("SELECT source_pixel_id,pppid,loader_ms FROM pixel.identity_primary_scores_v1 FINAL"
+      +" WHERE reason IN ('conflict','browser_conflict') LIMIT 200"),
     async caps(){
       const rows=await select(feeds.map(([source,base])=>
         "SELECT source,toString(toUnixTimestamp64Micro(committed_emitted_at)) AS us,committed_source_result_id AS id FROM pixel."

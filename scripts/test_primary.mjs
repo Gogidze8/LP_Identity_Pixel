@@ -3,7 +3,7 @@ import {runPrimary} from './src/primary-resolver.mjs';
 import {primaryStore} from './src/primary-store.mjs';
 const primary=primaryStore(store);
 const runBridge=(params={})=>runPrimary({db:primary,start,stateDir,covered:now,now:()=>now+9000000,...params});
-const primaryRead=()=>adapter("SELECT source_result_id,pppid,status,profile_pid_all,canonical_sha256,toJSONString(payload) data FROM fixture_host.identity_primary_results_v1 FINAL WHERE source='rktad'");
+const primaryRead=()=>adapter("SELECT source_result_id,pppid,status,profile_pid_all,canonical_sha256,confidence,toJSONString(payload) data FROM fixture_host.identity_primary_results_v1 FINAL WHERE source='rktad'");
 const only=make(), aliased=make(), contested=make(), alternate={...make(),browser:only.browser};
 await insert('pixel_identity.raw_requests',[
   loader(only),post(only,'td',address),
@@ -27,7 +27,7 @@ const deferred=await runBridge({covered:start});
 assert.equal(deferred.processed,0);
 assert.ok(deferred.waiting>0);
 let failOnce=true;
-await assert.rejects(runBridge({db:{...primary,query:async(q,input)=>{
+await assert.rejects(runBridge({covered:start,preview:now,db:{...primary,query:async(q,input)=>{
   const response=await primary.query(q,input);
   if (failOnce && q.startsWith('INSERT INTO pixel.identity_primary_changes_v1')) {
     failOnce=false;throw new Error('lost primary acknowledgement');
@@ -35,17 +35,20 @@ await assert.rejects(runBridge({db:{...primary,query:async(q,input)=>{
   return response;
 }}}),/lost primary acknowledgement/);
 assert.equal((await read('SELECT toString(version) AS version FROM pixel.identity_primary_change_commits_v1 FINAL'))[0].version,'0');
-await runBridge();
+const early=await runBridge({covered:start,preview:now});
+assert.ok(early.early>0);
+assert.equal(early.early,early.awaiting_review);
+assert.equal((await runBridge({covered:start,preview:now})).processed,0);
 const bridgeRows=await primaryRead();
 assert.equal(new Set(bridgeRows.map(row=>row.pppid)).size,bridgeRows.length);
 assert.equal(rowFor(bridgeRows,only).canonical_sha256,digest(address));
-assert.equal(rowFor(bridgeRows,alternate).status,'not_found');
+assert.equal(rowFor(bridgeRows,alternate).canonical_sha256,digest(second));
 assert.equal(rowFor(bridgeRows,aliased).profile_pid_all,profile);
-assert.equal(rowFor(bridgeRows,contested).status,'not_found');
+assert.equal(rowFor(bridgeRows,contested).canonical_sha256,digest(address));
+assert.equal(rowFor(bridgeRows,contested).confidence,null);
 assert.equal(rowFor(bridgeRows,competing).canonical_sha256,digest(address));
 assert.ok(bridgeRows.every(r=>!r.data.includes('scope_key') && !r.data.includes('form_override')));
 assert.ok(bridgeRows.some(r=>r.status==='success' && !r.profile_pid_all));
-assert.equal((await runBridge()).published,0);
 const firstFeed=await adapter("SELECT count() AS n FROM fixture_host.identity_primary_changes_v1 FINAL WHERE source='rktad'");
 assert.equal(Number(firstFeed[0].n),bridgeRows.length);
 assert.ok((await adapter("SELECT * FROM fixture_host.identity_primary_results_by_person_v1 WHERE profile_pid_all='"+profile+"'")).length);
@@ -54,15 +57,27 @@ await assert.rejects(read('SELECT * FROM pixel.identity_primary_scores_v1 LIMIT 
 console.log('PASS primary recovery, browser conflicts, form priority, verified aliases, committed bridge and private scores');
 const revoked=result(only,address,'not_found');
 await change(revoked,false);
-assert.equal((await runBridge()).processed,0);
+assert.equal((await runBridge({covered:start,preview:now})).processed,0);
 await advance(revoked);
-const bridgeRevised=await runBridge();
+const bridgeRevised=await runBridge({covered:start,preview:now});
+assert.equal(bridgeRevised.early,1);
+assert.equal(bridgeRevised.awaiting_review,early.early);
 assert.equal(bridgeRevised.withdrawals,1);
 const newRows=await primaryRead();
 assert.equal(rowFor(newRows,only).status,'not_found');
 assert.equal(rowFor(newRows,alternate).status,'success');
 assert.equal(rowFor(newRows,only).source_result_id,rowFor(bridgeRows,only).source_result_id);
-console.log('PASS uncommitted changes excluded, late withdrawal corrects later pages under stable IDs');
+const settledPrimary=await runBridge();
+assert.equal(settledPrimary.processed,early.early);
+assert.equal(settledPrimary.published,0);
+assert.equal(settledPrimary.awaiting_review,0);
+const priorState=await primary.progress();
+await primary.save({...priorState,version:String(BigInt(priorState.version)+1n),ranked:false});
+const [oldScore]=await primary.scores([{source_pixel_id:pixel,pppid:contested.pppid}]);
+await primary.score([{...oldScore,version:String(BigInt(oldScore.version)+1n),reason:'conflict'}]);
+assert.equal((await runBridge()).reconsidered,1);
+assert.equal((await primary.held()).length,0);
+console.log('PASS early withdrawal, settlement without duplicate publication and migration of a held page');
 
 // A burst with three independent legs, two competing emails and either
 // complete alias evidence or a split profile. Every page is distinct.
@@ -87,7 +102,7 @@ const done=await runBridge();
 assert.equal(done.published,1000);
 assert.equal(done.agreements,1000);
 assert.equal(done.alias,500);
-assert.equal(done.conflict,500);
+assert.equal(done.agreement,500);
 const elapsed=Date.now()-t0;
 const measurements=[];
 const bridgeSQL="SELECT source_result_id,source_pixel_id,pppid,status,profile_pid_all,canonical_sha256,toJSONString(payload) AS payload_json,observed_at,loader_observed_at,confidence,result_version,emitted_at FROM fixture_host.identity_primary_changes_v1 FINAL PREWHERE source='rktad' ORDER BY emitted_at,source_result_id LIMIT 500";
@@ -100,7 +115,7 @@ measurements.sort((a,b)=>a-b);
 const again=await runBridge();
 assert.equal(again.published,0);
 assert.equal(again.processed,0);
-console.log('PASS 2000 changes to 1000 distinct pages, aliases=500 held=500, work_ms='+elapsed+
+console.log('PASS 2000 changes to 1000 distinct pages, aliases=500 voted=500, work_ms='+elapsed+
   ' read_500_ms_p50='+measurements[9]+' p95='+measurements[18]+' idle_rewrites='+again.published);
 const bridgeStart=sourceRows[0].result_version;
 const fullSql=(table,limit,from)=>bridgeSQL.replace('fixture_host.identity_primary_changes_v1',table)

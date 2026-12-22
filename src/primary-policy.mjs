@@ -69,42 +69,47 @@ export function evidence(page, providers, direct, returned, events, forms) {
   if (providers.some(p=>p.status==='error')) return hold('provider_error');
   if (!emails.length) return hold('not_found');
   if (successful.some(p=>!validEmail(p) || (p.profile_pid_all && !validPid(p.profile_pid_all)))) return hold('unverified');
-  if (pids.length>1) return hold('conflict');
-  if (emails.length>1 && (!proof || !successful.every(p=>validPid(p.profile_pid_all)))) return hold('conflict');
-  // No name, employer or inferred alias can supply a missing profile ID.
-  const winner = successful.find(p=>p.profile_pid_all) || successful[0];
-  return pick(exact?'form':emails.length>1?'alias':'single',winner);
+  if (emails.length===1 && pids.length>1) return hold('conflicting_profiles');
+  if (emails.length===1) return pick(exact?'form':'single',successful.find(p=>p.profile_pid_all)||successful[0]);
+  if (!proof) return hold('unverified');
+
+  // One independent vote per leg. Rank only this page's verified rows,
+  // never enrich one candidate with another candidate's profile.
+  const choice=providerChoice(result.votes);
+  if (pids.length===1 && successful.every(p=>validPid(p.profile_pid_all))) {
+    return pick('alias',successful.find(p=>p.canonical_sha256===choice?.email)||successful[0]);
+  }
+  if (!choice) return hold('ambiguous_votes');
+  const matched=successful.filter(p=>p.canonical_sha256===choice.email);
+  if (unique(matched.map(p=>p.profile_pid_all).filter(Boolean)).length>1) return hold('conflicting_profiles');
+  return pick(choice.reason,matched.find(p=>p.profile_pid_all)||matched[0]);
 }
 
-// A provider-only answer is local to the page. A different unverified
-// person on the same browser stays on hold until direct evidence resolves
-// it. Never propagate a provider guess onto another page. The return
-// resolver owns cross-page form memory and revocations.
+// Order measured on submitted, multi-address pages. This ranks estimates,
+// not confirmed people. A tied or internally split leg never casts two votes.
+export function providerChoice(votes) {
+  const legs=['li','td','fxf'].filter(tag=>votes[tag]);
+  const pair=legs.find(tag=>legs.some(other=>other!==tag && votes[tag]===votes[other]));
+  if (pair) return {email:votes[pair],reason:'agreement'};
+  const first=legs[0];
+  return first ? {email:votes[first],reason:'rank_'+first} : null;
+}
+
+// A form can establish browser memory. A provider estimate belongs only to
+// its own page and must never suppress a different valid page's evidence.
 export function timeline(pages) {
   const ordered=[...pages].sort((a,b)=>a.time-b.time || a.pppid.localeCompare(b.pppid));
   const counts=new Map();
   const out=[];
-  let anchor=null,prior=null;
+  let prior=null;
   if (new Set(ordered.map(p=>p.scope)).size>1) throw new Error('Mixed primary scope');
   for (let i=0;i<ordered.length;) {
     let end=i+1;
     while(end<ordered.length && ordered[end].time===ordered[i].time) end++;
     const group=ordered.slice(i,end);
     const authenticated=group.filter(p=>p.winner && ['form','return'].includes(p.reason));
-    const proposals=(authenticated.length?authenticated:group).map(p=>p.winner).filter(Boolean);
-    const candidate=proposals[0];
-    const compatible=(a,b)=>a && b && (a.profile_pid_all && b.profile_pid_all
-      ? a.profile_pid_all===b.profile_pid_all : a.canonical_sha256===b.canonical_sha256);
-    const tied=proposals.some(p=>!compatible(candidate,p));
-    if (authenticated.length) anchor=tied?null:candidate;
-    else if (!anchor && !tied && candidate) anchor=candidate;
-
     for (const page of group) {
-      let {winner,reason}=page;
-      if (winner && !['form','return'].includes(reason) && (tied || !compatible(anchor,winner))) {
-        winner=null; reason='browser_conflict';
-      }
-      // Predictions never participate in selection, including on retries.
+      // Repetition is measured only. Replayed pages cannot vote twice.
       const votes=Object.entries(page.votes);
       const competing=page.emails.length>1;
       const pair=competing && page.emails.find(k=>votes.filter(([,v])=>v===k).length>=2);
@@ -112,7 +117,7 @@ export function timeline(pages) {
       const ranked=page.emails.map(k=>[k,counts.get(k)||0]).sort((a,b)=>b[1]-a[1]);
       const repeat=competing && ranked[0][1]>=2 && ranked[0][1]>ranked[1][1]?ranked[0][0]:'';
       const previous=page.label && prior && page.time-prior.time<=86400000 ? prior : null;
-      out.push({...page,winner,reason,agreement,repeat,consensus:pair||'',previous});
+      out.push({...page,agreement,repeat,consensus:pair||'',previous});
     }
     // No ordering guesses for tabs opened at exactly the same instant.
     const last=out.at(-1);
