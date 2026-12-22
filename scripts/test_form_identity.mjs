@@ -88,8 +88,10 @@ async function change(row, commit = true) {
   if (commit) await advance(row);
 }
 const selected = result(winner, address);
+const competing = make();
 await insert('pixel_identity.raw_requests', [
   ...[winner, repeatedLoader, unknown, conflict, mismatch, negative, waiting, typedWinner].map(key => loader(key)),
+  loader(competing), post(competing, 'td', second), post(competing, 'li', corrected),
   loader(duplicate, { host: 'fortnum.leadpipe.com' }),
   loader(repeatedLoader, { host: 'fortnum.leadpipe.com', timestamp: stamp(start + 10) }),
   loader(blocked, { response_mode: 'pixel_geo_disabled' }), loader(bot, { user_agent: 'GPTBot' }),
@@ -97,6 +99,7 @@ await insert('pixel_identity.raw_requests', [
   post(waiting, 'li', second), post(typedWinner, 'td', address), post(typedWinner, 'fxf', second),
 ]);
 await insert('pixel.identity_results_v1', [
+  { ...result(competing, second), profile_pid_all: profile }, result(competing, corrected),
   selected, result(winner, second), result(mismatch, second), result(negative, second, 'not_found'),
   result(typedWinner, address), result(typedWinner, second),
 ]);
@@ -104,7 +107,7 @@ await advance(result(make(), 'seed@example.org'));
 await addProfile(address);
 const first = [
   form(winner, second), form(repeatedLoader, address), form(unknown, corrected, true), form(conflict, address),
-  form(mismatch, address), form(blocked, address, true), form(orphan, address), form(bot, address),
+  form(competing, address, true), form(mismatch, address), form(blocked, address, true), form(orphan, address), form(bot, address),
   form(negative, corrected), form(waiting, corrected, true), form(typedWinner, address), form(duplicate, address),
 ];
 await offer(first);
@@ -131,7 +134,22 @@ assert.equal((await readdir(stateDir + '/form-change-outbox')).length, 1);
 await run();
 assert.deepEqual(await readdir(inbox), ['through.json']);
 const initial = await active();
-assert.equal(initial.length, 5);
+assert.equal(initial.length, 7);
+const direct = rowFor(initial, competing);
+assert.equal(direct.action, 'identify');
+assert.equal(direct.profile_pid_all, profile);
+assert.equal(direct.preferred_source_result_id, null);
+assert.equal(direct.canonical_sha256, digest(address));
+assert.equal(JSON.parse(direct.data).email, address);
+assert.equal(JSON.parse(direct.data).form_override, true);
+assert.equal(JSON.parse(direct.data).first_name, 'Fixture');
+const standalone = rowFor(initial, mismatch);
+assert.equal(standalone.profile_pid_all, null);
+assert.equal(standalone.submitted, false);
+assert.equal(JSON.parse(standalone.data).email, address);
+assert.equal(JSON.parse(standalone.data).form_override, true);
+assert.equal(JSON.parse(standalone.data).first_name, undefined);
+console.log('PASS submitted competing override and typed standalone override after publication retry');
 assert.equal(rowFor(initial, winner).preferred_source_result_id, selected.source_result_id);
 assert.equal(rowFor(initial, winner).action, 'prefer');
 assert.equal(rowFor(initial, winner).submitted, true);
@@ -148,13 +166,16 @@ assert.equal((await visible()).length, initial.length);
 const monitor = await select(FORM_WINDOW_SQL.replace('now()', "toDateTime('2026-03-01 11:00:00','UTC')"), 'pixel_identity_resolver');
 assert.equal(monitor.length, 2);
 for (const row of monitor) {
-  assert.equal(Number(row.competing), 2);
+  assert.equal(Number(row.competing), 3);
   assert.equal(Number(row.preferred), 2);
   assert.equal(Number(row.preferred_typed), 1);
   assert.equal(Number(row.form_only), 3);
   assert.equal(Number(row.form_only_typed), 2);
   assert.equal(Number(row.conflicts), 1);
-  assert.equal(Number(row.mismatches), 1);
+  assert.equal(Number(row.mismatches), 0);
+  assert.equal(Number(row.overrides), 2);
+  assert.equal(Number(row.overrides_typed), 1);
+  assert.equal(Number(row.overrides_competing), 1);
 }
 const [clocks] = await select(FORM_CLOCK_SQL, 'pixel_identity_resolver');
 assert.equal(clocks.results, clocks.committed);
@@ -177,11 +198,12 @@ await change(late, false);
 assert.equal((await run()).published, 0);
 await advance(late);
 assert.equal((await run()).published, 1);
-const withdrawn = rowFor(await active(), unknown);
-assert.equal(withdrawn.action, 'clear');
-assert.equal(withdrawn.canonical_sha256, null);
-assert.equal(withdrawn.source_result_id, rowFor(initial, unknown).source_result_id);
-assert.ok(BigInt(withdrawn.result_version) > BigInt(rowFor(initial, unknown).result_version));
+const overridden = rowFor(await active(), unknown);
+assert.equal(overridden.action, 'identify');
+assert.equal(overridden.canonical_sha256, digest(corrected));
+assert.equal(JSON.parse(overridden.data).form_override, true);
+assert.equal(overridden.source_result_id, rowFor(initial, unknown).source_result_id);
+assert.ok(BigInt(overridden.result_version) > BigInt(rowFor(initial, unknown).result_version));
 await insert('pixel_identity.raw_requests', [post(unknown, 'td', corrected)]);
 const replacement = result(unknown, corrected);
 await change(replacement);
@@ -200,8 +222,8 @@ assert.equal((await run(refresh)).published, 0);
 await offer([form(duplicate, second, false, 2000)]);
 assert.equal((await run(refresh)).published, 1);
 assert.equal(rowFor(await active(), duplicate).action, 'clear');
-assert.equal((await visible()).length, 11);
-assert.equal(Number((await select("SELECT count() AS n FROM pixel.identity_results_v1 FINAL WHERE source='rktad'"))[0].n), 9);
+assert.equal((await visible()).length, 13);
+assert.equal(Number((await select("SELECT count() AS n FROM pixel.identity_results_v1 FINAL WHERE source='rktad'"))[0].n), 11);
 await assert.rejects(read('SELECT * FROM pixel.identity_form_observations_v1 LIMIT 1'), /ACCESS_DENIED|Not enough privileges/);
 await assert.rejects(read('SELECT * FROM pixel.identity_form_evaluations_v1 LIMIT 1'), /ACCESS_DENIED|Not enough privileges/);
 await assert.rejects(read('SELECT * FROM pixel.identity_form_results_v1 LIMIT 1'), /ACCESS_DENIED|Not enough privileges/);
@@ -222,17 +244,18 @@ for (;;) {
     + " ORDER BY source,emitted_at,source_result_id LIMIT 2");
   if (!rows.length) break;
   feed.push(...rows);
-  assert.ok(feed.length <= 11);
+  assert.ok(feed.length <= 13);
   cursor = rows.at(-1);
 }
-assert.equal(feed.length, 11);
+assert.equal(feed.length, 13);
 assert.deepEqual(feed.map(row => row.v), (await visible()).map(row => String(row.result_version)));
 assert.equal(cursor.id, cap.id);
 assert.equal(cursor.t, cap.t);
 assert.equal(JSON.parse(rowFor(feed, unknown).payload_json).email, corrected);
 assert.equal(rowFor(feed, winner).preferred_source_result_id, selected.source_result_id);
+assert.equal(JSON.parse(rowFor(feed, competing).payload_json).form_override, true);
 await assert.rejects(adapter('SELECT * FROM pixel.identity_form_observations_v1 LIMIT 1'), /ACCESS_DENIED|Not enough privileges/);
-console.log('PASS host adapter reads six bounded pages without gaps, duplicates or access to private form data');
+console.log('PASS host adapter reads seven bounded pages without gaps, duplicates or access to private form data');
 
 // A timestamp-only range would either lose the unconsumed tied IDs or replay
 // the whole timestamp. Exercise the exact pair at both boundaries.
@@ -254,7 +277,7 @@ const returnRows=()=>select("SELECT * FROM pixel.identity_form_return_results_v1
 const laterKey=(origin=winner)=>({...make(),browser:origin.browser});
 const earlier=laterKey(), firstReturn=laterKey(), nextReturn=laterKey(), switched=laterKey(), laterReturn=laterKey();
 const separate=make(), otherSite=laterKey(), blockedReturn=laterKey(), badId={...make(),browser:'placeholder'};
-const neverResolved=laterKey(mismatch), laterTyped=laterKey(typedWinner), retracted=laterKey();
+const overrideReturn=laterKey(mismatch), laterTyped=laterKey(typedWinner), retracted=laterKey();
 const activeVisit=(key, offset, status='pixel', site=web, candidate=null)=>{
   const raw={ tag:candidate?'td':'h',i:pixel,u:token(key),run:key.run,b:key.browser,url:site,
     data:candidate?{sha256:digest(candidate)}:{leg:'px',st:'start'} };
@@ -267,7 +290,7 @@ await insert('pixel_identity.raw_requests',[
   ...activeVisit(laterReturn,720000),...activeVisit(separate,300000),
   ...activeVisit(otherSite,360000,'pixel','https://other.example.org/'),
   ...activeVisit(blockedReturn,480000,'pixel_geo_disabled'),...activeVisit(badId,500000),
-  ...activeVisit(neverResolved,520000),...activeVisit(laterTyped,620000),...activeVisit(retracted,810000),
+  ...activeVisit(overrideReturn,520000),...activeVisit(laterTyped,620000),...activeVisit(retracted,810000),
 ]);
 await insert('pixel.identity_results_v1',[result(switched,address),result(firstReturn,second)]);
 const lost={...rdb,query:async(q,body)=>{
@@ -282,10 +305,10 @@ const restarted=await returnRun();
 assert.equal(restarted.covered_ms,start+1200000);
 assert.equal(restarted.published,0);
 const visits=await returnRows();
-for(const k of [firstReturn,nextReturn,switched,laterReturn,laterTyped,retracted]){
+for(const k of [firstReturn,nextReturn,switched,laterReturn,laterTyped,retracted,overrideReturn]){
   assert.equal(rowFor(visits,k)?.payload.email,address);
 }
-for(const k of [winner,typedWinner,earlier,separate,blockedReturn,badId,neverResolved,otherSite]){
+for(const k of [winner,typedWinner,earlier,separate,blockedReturn,badId,otherSite]){
   assert.equal(rowFor(visits,k),undefined);
 }
 assert.equal(rowFor(visits,laterTyped).submitted,false);
@@ -293,20 +316,23 @@ assert.equal((await returnRun()).published,0);
 console.log('PASS return history, submitted and typed seeds, provider disagreement, recovery, time ordering and blocked or unrelated browsers');
 
 // A form that arrives late takes effect on its page and all later visits.
-// An existing first-page mismatch stays ineligible without an earlier seed.
+// A new direct form decision supersedes any older return assignment on that page.
 await offer([form(switched,corrected,true,541000)]);
-assert.equal((await run(refresh)).published,0);
+const changed=await run(refresh);
+assert.equal(changed.published_override,1);
+assert.equal(rowFor(await active(),switched).canonical_sha256,digest(corrected));
 await insert('pixel_identity.raw_requests',[loader(retracted,{timestamp:stamp(start+810001)})]);
 const revised=await returnRun();
-assert.equal(revised.cleared,1);
+assert.equal(revised.cleared,2);
 const revisedRows=await returnRows();
 for(const k of [firstReturn,nextReturn])assert.equal(rowFor(revisedRows,k).payload.email,address);
-for(const k of [switched,laterReturn])assert.equal(rowFor(revisedRows,k).payload.email,corrected);
+assert.equal(rowFor(revisedRows,switched),undefined);
+assert.equal(rowFor(revisedRows,laterReturn).payload.email,corrected);
 assert.equal(rowFor(revisedRows,retracted),undefined);
 assert.equal((await returnRun()).published,0);
 const returned=await adapter("SELECT action,canonical_sha256,toJSONString(payload) AS body,anchor_source_result_id FROM fixture_host.identity_form_return_changes_v1 FINAL WHERE source='ip_form_return'");
-assert.equal(returned.length,9);
-assert.equal(returned.filter(r=>r.action==='clear').length,1);
+assert.equal(returned.length,10);
+assert.equal(returned.filter(r=>r.action==='clear').length,2);
 assert.ok(returned.filter(r=>r.action==='clear').every(r=>!r.canonical_sha256&&!r.anchor_source_result_id&&r.body==='{}'));
 assert.ok(returned.every(r=>!r.body.includes(winner.browser)));
 await assert.rejects(read('SELECT * FROM pixel.identity_form_browser_rules_v1 LIMIT 1'), /ACCESS_DENIED|Not enough privileges/);
@@ -318,5 +344,5 @@ assert.equal(rc.results,rc.committed);
 assert.equal(rc.feed,rc.committed);
 const rw=await store.select(RETURN_WINDOW_SQL.replace('now()', "toDateTime('2026-03-01 12:00:00','UTC')"));
 assert.deepEqual(rw.map(row=>Number(row.assigned)),[5,5]);
-assert.deepEqual(rw.map(row=>Number(row.withdrawn)),[1,1]);
+assert.deepEqual(rw.map(row=>Number(row.withdrawn)),[2,2]);
 console.log('PASS private return clocks and 24h / 7d counts');

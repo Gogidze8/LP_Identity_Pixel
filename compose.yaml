@@ -266,7 +266,7 @@ services:
       start_period: 90s
     logging: *logging
   worker:
-    image: identity-pixel/app:1.2.16-form-returns
+    image: identity-pixel/app:1.2.17-form-priority
     build:
       context: .
       dockerfile: deploy/Dockerfile.identity-forms

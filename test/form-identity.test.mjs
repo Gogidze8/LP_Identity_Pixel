@@ -38,8 +38,21 @@ for (const submitted of [true, false]) {
       assert.equal(providers.find(item => item.result.source_result_id === decision.preferred_source_result_id).result.canonical_sha256, digest(email));
     }
     assert.equal(decide([form(email, submitted)], [li, fxf]).reason, 'already_identified');
-    assert.equal(decide([form('third@example.org', submitted)], [li, td]).reason, 'mismatch');
-    assert.equal(decide([form(other, submitted)], [li]).reason, 'mismatch');
+  });
+  test(kind + ' wins against one or multiple conflicting providers without borrowing their data', () => {
+    const target = form('third@example.org', submitted);
+    for (const providers of [[li], [li, fxf], [td, li], [td, fxf, li]]) {
+      const decision = decide([target], providers);
+      assert.equal(decision.action, 'identify');
+      assert.equal(decision.override, true);
+      assert.equal(decision.preferred_source_result_id, null);
+      assert.equal(decision.canonical_sha256, digest(target.email));
+      const row = formProfile(decision, { email: target.email, profile_pid_all: profile, job_title: 'Unconfirmed' });
+      assert.equal(row.payload.email, target.email);
+      assert.equal(row.profile_pid_all, null);
+      assert.equal(row.payload.job_title, undefined);
+      assert.equal(row.payload.form_override, true);
+    }
   });
   test(kind + ' is a normal resolved email with no provider or confirmed negatives', () => {
     for (const providers of [[], [provider('fxf', email, 'md5', 'not_found')]]) {
@@ -68,7 +81,8 @@ test('submission wins over typing including earlier or later edits and mismatchi
     [submitted, { ...typed, observed_ms: start + 4000 }]]) {
     assert.equal(decide(list, [li, td]).preferred_source_result_id, li.result.source_result_id);
     assert.equal(decide(list, []).form.email, email);
-    assert.equal(decide(list, [td]).reason, 'mismatch');
+    assert.equal(decide(list, [td]).override, true);
+    assert.equal(decide(list, [td]).form.email, email);
   }
   assert.equal(decide([typed, submitted, form(other, true)], [li, td]).reason, 'ambiguous_form');
 });
@@ -132,4 +146,27 @@ test('exact graph enrichment permits only one trusted person, never another prof
     assert.equal(safe.payload.first_name, undefined);
     assert.equal(safe.payload.last_name, undefined);
   }
+});
+
+test('only an exact graph lookup sharing a verified provider profile enriches an override', () => {
+  const match = { ...td, result: { ...td.result, profile_pid_all: profile } };
+  const decision = decide([form()], [match, provider('li','different@example.org')]);
+  const source = { email, profile_pid_all: profile, job_title: 'Analyst' };
+  const record = formProfile(decision, source);
+  assert.equal(record.profile_pid_all, profile);
+  assert.equal(record.payload.job_title, 'Analyst');
+  assert.equal(record.payload.email, email);
+  assert.equal(record.payload.form_override, true);
+  assert.equal(JSON.stringify(record).includes(other), false);
+  for (const invalid of [
+    [{ ...source, email: other }], [{ ...source, profile_pid_all: '2'.repeat(32) }],
+    [source, { ...source, profile_pid_all: '3'.repeat(32) }], [source, undefined, true],
+  ]) {
+    const fallback = formProfile(decision, ...invalid);
+    assert.equal(fallback.profile_pid_all, null);
+    assert.equal(fallback.payload.email, email);
+    assert.equal(fallback.payload.job_title, undefined);
+  }
+  assert.equal(decide([form()], [match, provider('li',email,'sha256','error')]).reason,'provider_error');
+  assert.equal(decideVisit([form()], [loader,match.event,li.event], [match.result]).reason,'pending_provider');
 });

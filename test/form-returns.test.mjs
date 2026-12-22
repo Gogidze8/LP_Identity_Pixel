@@ -48,9 +48,9 @@ test('only active, human, consistent, persistent first-party posts can identify 
   assert.notEqual(browserScope(pixel,site,digest('other')),scope);
 });
 
-test('one agreeing provider, multiple agreeing candidates and form-only resolutions all establish memory',()=>{
+test('one agreeing provider, multiple agreeing candidates and form overrides all establish memory',()=>{
   const k=key(),events=entries(k),form=record(k);
-  for(const outcome of ['already_identified','prefer','identify']){
+  for(const outcome of ['already_identified','prefer','identify','override']){
     const rule=ruleForPage(item(k,outcome),[form],events);
     assert.ok(rule.seed && rule.ordinary);
     assert.equal(rule.scope_key,scope);

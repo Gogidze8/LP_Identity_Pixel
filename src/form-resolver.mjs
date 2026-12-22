@@ -163,7 +163,7 @@ export async function resolvePages(keys, { store, cutoff, publish, stats }, inco
       const id = pageKey(key);
       const forms = observations.get(id), providers = results.get(id) || [];
       const decision = decideVisit(forms, events.get(id) || [], providers);
-      const outcome = decision.action || decision.reason;
+      const outcome = decision.override ? 'override' : decision.action || decision.reason;
       stats[outcome] = (stats[outcome] || 0) + 1;
       const people = new Set(providers.filter(row => row.status === 'success' && /^[a-f0-9]{64}$/.test(row.canonical_sha256))
         .map(row => row.canonical_sha256)).size;
@@ -172,16 +172,18 @@ export async function resolvePages(keys, { store, cutoff, publish, stats }, inco
         submitted, provider_people: people, outcome });
       if (people > 1) stats.competing_evaluations = (stats.competing_evaluations || 0) + 1;
       if (decision.action) {
-        const bucket = decision.action + (submitted ? '_submitted' : '_typed');
+        const bucket = outcome + (submitted ? '_submitted' : '_typed');
         stats[bucket] = (stats[bucket] || 0) + 1;
       }
       const previous = prior.get(id);
       if (!decision.action && (!previous || previous.action === 'clear')) continue;
       changes.push({ decision, forms: observations.get(id), previous });
     }
-    const hashes = [...new Set(changes.filter(item => item.decision.action === 'identify')
+    const hashes = [...new Set(changes.filter(({ decision }) => decision.action === 'identify'
+      && (!decision.override || decision.profiles.size))
       .map(item => item.decision.canonical_sha256))];
-    const profiles = hashes.length ? await store.profiles(hashes) : {};
+    const profiles = hashes.length ? await store.profiles(hashes)
+      : { primary: new Map(), flat: new Map(), duplicates: new Set() };
     const rows = [];
     for (const { decision, forms, previous } of changes) {
       const row = publication(decision, forms, profiles);
@@ -246,8 +248,11 @@ export async function runForms({ inbox, stateDir, store, completedMs, revision, 
     stats.publications = (stats.publications || 0) + 1;
     stats.published += rows.length;
     for (const row of rows) {
-      const name = 'published_' + row.action;
+      const name = row.payload.form_override ? 'published_override' : 'published_' + row.action;
       stats[name] = (stats[name] || 0) + 1;
+      if (row.payload.form_override && row.profile_pid_all) {
+        stats.published_override_profile = (stats.published_override_profile || 0) + 1;
+      }
     }
   };
   const context = { store, cutoff, publish, stats };

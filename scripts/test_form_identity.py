@@ -102,12 +102,12 @@ def main():
         until, last_id = docker(*api, body=cap).split('\t')
         rows = docker(*api, '--param_after_at=1970-01-01 00:00:00.000000', '--param_after_id=',
                       '--param_cap_at=' + until, '--param_cap_id=' + last_id, body=fetch)
-        if len(rows.splitlines()) != 11:
+        if len(rows.splitlines()) != 14:
             raise RuntimeError('Documented page SQL missed committed rows')
         until, last_id = docker(*api, body=return_cap).split('\t')
         rows = docker(*api, '--param_after_at=1970-01-01 00:00:00.000000', '--param_after_id=',
                       '--param_cap_at=' + until, '--param_cap_id=' + last_id, body=return_fetch)
-        if len(rows.splitlines()) != 9:
+        if len(rows.splitlines()) != 10:
             raise RuntimeError('Documented return SQL missed committed rows')
         print('PASS both documented API feeds with typed cursor parameters')
 

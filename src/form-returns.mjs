@@ -18,7 +18,7 @@ const group = (rows, key = pageKey) => {
   }
   return values;
 };
-const ordinary = new Set(['prefer','identify','already_identified']);
+const ordinary = new Set(['prefer','identify','already_identified','override']);
 const sameRule = (row, old) => row.scope_key === old.previous_scope && row.request_id === old.previous_request
   && row.seed === old.previous_seed && row.ordinary === old.previous_ordinary
   && row.form_ms === Number(old.previous_time) && row.loader_ms === Number(old.previous_loader);
@@ -33,9 +33,9 @@ export function ruleForPage(key, forms, events) {
   if (!form || !proof) return row;
   const direct = ordinary.has(key.outcome);
   const established = key.previous_scope === proof.scope && Boolean(key.previous_seed);
-  // An unmatched first form cannot displace an existing provider. Once the
-  // browser has a resolved form, a new unambiguous form may change the person.
-  // Provider changes on their own must never replace a resolved form.
+  // An override is a published direct decision and seeds its own timeline.
+  // Legacy mismatch rows have no direct publication. Preserve their existing
+  // switch behavior until the form resolver re-evaluates the page.
   if (!direct && key.outcome !== 'mismatch' && !(established &&
     ['provider_error','pending_provider'].includes(key.outcome) && key.previous_request===form.request_id)) return row;
   return { ...row, scope_key:proof.scope,request_id:form.request_id,loader_ms:proof.loader_ms,

@@ -1,3 +1,44 @@
+December 22, 10:39 UTC — Form priority deployed on the single worker.
+
+The idle 1.2.16-form-returns worker exited cleanly. The replacement
+identity-pixel/app:1.2.17-form-priority started at 10:39:06 UTC. Replay,
+resolver, form and backfill progress were unchanged across the switch.
+The other 17 containers stayed in place. All 18 were healthy at 10:41 UTC.
+
+Both scheduled form jobs passed with empty outboxes. Both feed clocks
+matched their published and committed versions. The first cycle published
+three ordinary fallbacks and three overrides. All three overrides matched
+the submitted email, disagreed with a single provider email, carried no
+provider profile and established browser memory. The multi-email case
+passed in isolation. The identification report flagged a separate rate
+drop in the hour ending 10:37 UTC, before rollout.
+
+A unique submitted address takes priority. A complete unambiguous typed
+address is eligible without a submission. Exact matches among competing
+providers still use prefer. On a completed provider disagreement the
+source emits identify with payload.form_override=true. A shared profile ID
+must be independently confirmed for the exact form address. Otherwise the
+lead stays email-only. Same-name guesses are never used. Direct overrides
+seed site-scoped browser memory and suppress redundant return assignments.
+No ranking of provider-only cases changed. The API reader must handle the
+flag as documented in docs/FORM_IDENTITY_API.md. No API rollout here.
+
+Tests passed in isolation, including 248 Node tests, 37 Python tests and
+13 ClickHouse checks with retries, shared and unrelated profiles, typed
+and submitted addresses, both reader feeds, return switches and a local
+snapshot restore. Keep all existing clocks, outboxes and scheduled jobs.
+A rollback to 1.2.16-form-returns cannot undo published overrides. Reconcile
+affected decisions and browser rules before resuming consumption on an
+older release. Full remote restore remains unverified.
+
+Historical analysis only, across sites, December 21 09:00 to December 22
+09:00 UTC. Of 15,915 pages with a stable site-scoped browser and multiple
+successful canonical emails, existing decisions chose one on 281. Another
+111 had a valid conflicting form on that page. The remaining 15,523 had
+no such direct answer. This estimate excludes indirect effects on later
+visits. Three cookies produced 2,407 of those remaining pages. No bulk
+historical re-publication or new bot rule was applied.
+
 December 22, 09:56–09:57 UTC — Edge access log isolation live.
 
 Edge uses the same pinned Caddy image, Caddyfile, private DNS name and

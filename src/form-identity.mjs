@@ -127,7 +127,16 @@ export function decideVisit(forms, events, results) {
   if (expected.size) return { reason: 'pending_provider' };
   const canonical = digest(form.email);
   const match = people.get(canonical);
-  if (people.size && !match) return { reason: 'mismatch' };
+  if (people.size && !match) {
+    // The form owns this page. Only an independent lookup of its exact
+    // address may confirm a provider profile. Never pick an alias by name.
+    const profiles = new Set(results.filter(row => row.status === 'success')
+      .map(row => row.profile_pid_all).filter(Boolean));
+    return {
+      action: 'identify', override: true, form, loader_ms: visit.loader.received_ms,
+      canonical_sha256: canonical, preferred_source_result_id: null, profiles,
+    };
+  }
   if (people.size === 1) return { reason: 'already_identified' };
   if (match && distinct(match.map(row => row.profile_pid_all).filter(Boolean)) > 1) return { reason: 'conflicting_profiles' };
   // Align with the bridge's representative row for a canonical email.
@@ -148,12 +157,13 @@ export function formProfile(decision, primary, flat, duplicate = false) {
   const { form, canonical_sha256 } = decision;
   const sources = [primary, flat].filter(Boolean);
   const profile = authoritativeProfilePid(primary, flat);
-  if (duplicate || !profile || sources.some(row =>
+  if (duplicate || !profile || (decision.override && !decision.profiles?.has(profile)) || sources.some(row =>
     normalizeEmail(row.email) !== form.email || normalizeProfilePid(row.profile_pid_all) !== profile)) {
     primary = { email: form.email };
     flat = null;
   }
   const candidate = { sourcePixelId: form.source_pixel_id, pppid: form.pppid };
   const { payload } = buildPayload({ candidate, canonicalSha256: canonical_sha256, primary, flat });
+  if (decision.override) payload.form_override = true;
   return { payload, profile_pid_all: authoritativeProfilePid(primary, flat) };
 }
