@@ -1,3 +1,16 @@
+### December 22, 09:57 UTC — Capture and edge log isolation live
+
+Both pixel hosts use capture `1.3.5-capture-journal`. Edge is back on `capture:8876` with its original Caddyfile. Both temporary services exited cleanly and were removed. All 18 monitored containers were healthy. The single worker, backup, tunnel, databases, IP services and browser code stayed unchanged. Scheduled replay processed the entire candidate file without pending ranges and advanced into the active file. Form and return jobs passed. Provider yield alerts remain visible. Full remote restore remains unverified.
+
+Preserve two persistent directories on a filesystem separate from `./logs`. Both have mode 0700 and owner 1000:1000. Provision these before starting Compose on a new host. The capture build uses the local `1.3.4-botpolicy5` base image.
+
+- `/var/lib/leadpipe-identity-journal` holds private raw records until their normal files under `./logs` are synced. Capture flushes each append before responding. Replay and raw backup still use the same paths and checkpoints. Never run two writers on one journal. On restart use the same image and mounts. Recovery verifies the destination prefix and resumes at its byte offset. Preserve both sides on any mismatch. Drain the journal before rollback.
+- `/var/lib/leadpipe-identity-edge/identity-access.log` is the current Caddy access log. The transition records are in `rollout-20261222` under that directory. Earlier logs remain in `./logs/edge`. Include all three locations when examining the switch.
+
+Inspect `docker exec identity-pixel-capture cat /tmp/journal.json` for current health. Pending bytes measure copy lag. Retained bytes include the active segment until rotation. Health flags copy stalls at 60 seconds, write stalls at five seconds, errors and 80% capacity. At 1 GiB or the segment limit capture refuses excess writes. Check free space on both filesystems and preserve all outstanding records. A shared storage stall can still delay copying, replay or other services.
+
+The first five minutes after the capture switch had zero requests over one second out of 2,715 across both hosts. Every successful response ID matched its log. Edge access logging could still delay delivery after the recorded request duration. Following the edge change, 180 client probes of the rejected route all returned the expected 404, with 2.5 ms at p95 and 147 ms maximum. See `DEPLOYMENT.txt` for test results and recovery steps.
+
 ### December 21, 20:37 UTC — Form and return history caught up
 
 The original seven days through December 21 at 17:10:26 UTC are complete. Worker `1.2.16-form-returns` reached the settled return target twice in succession. At 20:37:27 UTC the target and coverage both reached 19:30:15 UTC. The delay is intentional while the exporter, replays and page evidence settle. Keep the existing worker, progress, original start time and independent publication cursors.

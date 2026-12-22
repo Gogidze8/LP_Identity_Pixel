@@ -1,0 +1,4 @@
+FROM identity-pixel/app:1.3.4-botpolicy5
+COPY --chown=node:node src/server.mjs src/capture-journal.mjs /app/src/
+COPY --chown=node:node scripts/capture-health.mjs /app/scripts/
+LABEL org.opencontainers.image.version=1.3.5-capture-journal

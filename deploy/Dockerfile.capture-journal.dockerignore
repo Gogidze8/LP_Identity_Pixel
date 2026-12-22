@@ -1,0 +1,4 @@
+*
+!src/server.mjs
+!src/capture-journal.mjs
+!scripts/capture-health.mjs

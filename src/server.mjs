@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { appendFile, chmod, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import http from 'node:http';
@@ -7,6 +7,7 @@ import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ChSink } from './ch-sink.mjs';
+import { CaptureJournal } from './capture-journal.mjs';
 import { botSignature, isIdentityPath, BOT_POLICY_VERSION } from './bot-policy.mjs';
 import { blockedNetwork, headerShape, ReloadLimiter } from './bot-networks.mjs';
 
@@ -84,6 +85,8 @@ export function readConfig() {
     logDir: path.resolve(
       process.env.LISTENER_LOG_DIR || path.join(PROJECT_DIR, 'logs'),
     ),
+    journalDir: process.env.LISTENER_JOURNAL_DIR,
+    statusFile: process.env.LISTENER_JOURNAL_STATUS,
     maxBodyBytes: integerSetting('LISTENER_MAX_BODY_BYTES', 5 * 1024 * 1024, {
       min: 1,
     }),
@@ -112,22 +115,25 @@ function compactTimestamp(date = new Date()) {
 export class JsonlWriter {
   constructor({ logDir, maxBytes, retentionFiles = 0,
     queueMaxBytes = 32 * 1024 * 1024, queueMaxRecords = 2048,
-    append = appendFile }) {
-    this.logDir = logDir;
+    append = appendFile, journalDir, statusFile }) {
+    if (journalDir && retentionFiles) throw new Error('Journal requires external backup retention');
+    this.journal = journalDir && new CaptureJournal({ dir: journalDir, logDir, statusFile, write: append });
+    this.logDir = journalDir || logDir;
     this.maxBytes = maxBytes;
     this.retentionFiles = retentionFiles;
     this.currentPath = null;
     this.currentBytes = 0;
-    this.sequence = 0;
+    this.sequence = journalDir ? randomInt(1e12) : 0;
     this.queue = Promise.resolve();
     this.queueMaxBytes = queueMaxBytes;
     this.queueMaxRecords = queueMaxRecords;
     this.pendingBytes = 0;
     this.pendingRecords = 0;
-    this.append = append;
+    this.append = this.journal ? this.journal.append.bind(this.journal) : append;
   }
 
   async initialize() {
+    if (this.journal) await this.journal.initialize();
     await mkdir(this.logDir, { recursive: true, mode: 0o700 });
     await chmod(this.logDir, 0o700);
     await this.rotate();
@@ -193,6 +199,7 @@ export class JsonlWriter {
 
   async close() {
     await this.queue;
+    await this.journal?.close();
   }
 }
 
@@ -335,6 +342,8 @@ export async function createListener(config = readConfig()) {
   };
   const writer = new JsonlWriter({
     logDir: config.logDir,
+    journalDir: config.journalDir,
+    statusFile: config.statusFile,
     maxBytes: config.logMaxBytes,
     retentionFiles: config.retentionFiles,
     queueMaxBytes: config.logQueueMaxBytes,
@@ -501,8 +510,8 @@ export async function createListener(config = readConfig()) {
           server.close((error) => (error ? reject(error) : resolve()));
         });
       }
-      await writer.close();
-      if (chSink) await chSink.close();
+      try { await writer.close(); }
+      finally { if (chSink) await chSink.close(); }
     },
   };
 }
