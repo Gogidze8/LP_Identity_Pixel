@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ChSink } from './ch-sink.mjs';
 import { CaptureJournal } from './capture-journal.mjs';
 import { botSignature, isIdentityPath, BOT_POLICY_VERSION } from './bot-policy.mjs';
-import { blockedNetwork, headerShape, ReloadLimiter } from './bot-networks.mjs';
+import { AutomationFilter, blockedNetwork, headerShape, ReloadLimiter } from './bot-networks.mjs';
 
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_DIR = path.resolve(SOURCE_DIR, '..');
@@ -352,6 +352,7 @@ export async function createListener(config = readConfig()) {
   await writer.initialize();
   const receipts = new Map();
   const reloadLimiter = new ReloadLimiter(config.reloadLimit || {});
+  const automation = new AutomationFilter();
 
   const chSink = chConfig.write
     ? new ChSink({
@@ -379,12 +380,16 @@ export async function createListener(config = readConfig()) {
         const clientIp = headerValue(request, 'cf-connecting-ip');
         const network = blockedNetwork(clientIp);
         if (network) signature = `Network:${network}`;
-        else if (request.method === 'GET' && pathname === '/sync/resolve') {
-          const shape = headerShape({ userAgent: headerValue(request, 'user-agent'), accept: headerValue(request, 'accept'),
+        const loader = request.method === 'GET' && pathname === '/sync/resolve';
+        const post = request.method === 'POST' && (pathname === '/id' || pathname === '/id/');
+        if (!signature && (loader || post)) {
+          const site = refererHost(headerValue(request, 'referer') || (post && headerValue(request, 'origin')));
+          const shape = automation.match(request.headers, site, clientIp, loader)
+            || (loader && headerShape({ userAgent: headerValue(request, 'user-agent'), accept: headerValue(request, 'accept'),
             secFetchSite: headerValue(request, 'sec-fetch-site'), secChUa: headerValue(request, 'sec-ch-ua'),
-            referer: headerValue(request, 'referer') });
+            referer: headerValue(request, 'referer') }));
           if (shape) signature = `Headers:${shape}`;
-          else if (reloadLimiter.hit(clientIp, refererHost(headerValue(request, 'referer')))) signature = 'ReloadLimit';
+          else if (loader && reloadLimiter.hit(clientIp, site)) signature = 'ReloadLimit';
         }
       }
       if (signature) {

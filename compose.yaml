@@ -199,10 +199,11 @@ services:
       retries: 3
       start_period: 180s
   capture:
-    image: identity-pixel/app:1.3.5-capture-journal
+    image: identity-pixel/app:1.3.6-botpolicy6
     build:
       context: .
-      dockerfile: deploy/Dockerfile.capture-journal
+      dockerfile: deploy/Dockerfile.botpolicy6
+      target: capture
     container_name: identity-pixel-capture
     command: ["sh", "-ec", "exec 9</app/journal; flock -n 9; exec node src/server.mjs"]
     init: true
@@ -240,7 +241,11 @@ services:
       db-init: {condition: service_completed_successfully}
     logging: *logging
   bot-guard:
-    image: identity-pixel/app:1.1.5-guard-heartbeat  # v5 policy, atomic observations only for periodic heartbeats
+    image: identity-pixel/app:1.1.6-botpolicy6
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.botpolicy6
+      target: guard
     container_name: identity-pixel-bot-guard
     command: [node, scripts/bot-guard.mjs]
     init: true

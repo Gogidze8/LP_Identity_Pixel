@@ -2,7 +2,7 @@
 // browser version, missing hints, high volume, or the bare substring "bot".
 // v4 adds behaviour-proven networks and the reload limit (src/bot-networks.mjs).
 // v5 adds a network, two request-shape rules (src/bot-networks.mjs) and two tokens.
-export const BOT_POLICY_VERSION = 'automation-20261210-v5';
+export const BOT_POLICY_VERSION = 'automation-20261223-v6';
 export const BOT_SIGNATURES = Object.freeze([
   'AmazonSelectionExplorerBot', 'OAI-SearchBot', 'OAI-AdsBot', 'GPTBot',
   'ChatGPT-User', 'YelpBot', 'LinkedInBot', 'FackleBot', 'HeadlessChrome',
@@ -66,6 +66,19 @@ export const BOT_SIGNATURES = Object.freeze([
   'SoftThinkSiteIndex', 'public research',
   // v5, from bot-guard review candidates Dec 9-10 (self-declared research agent and bot):
   'CodeStringers-research', 'SendsitiveBot',
+  // v6. Named bots, scanners, store readers, research agents and preview fetchers.
+  'AwesomeFlowsBot', 'telnyx_bot', 'SolanaSitesPublicCapture',
+  'Google-Ads-Conversions-Bot', 'usedby-capture', 'RelayListBot',
+  'AgentDevJobsBot', 'SterlingResearch', 'store-page-reader',
+  'LoadFactorResearch', 'GrxwthBot', 'LaddersLogoBot',
+  'AgentBenchmarkBot', 'BrandefenseBot', 'KookiOk-Scanner',
+  'SleuthBot', 'SOF-research-bot', 'KypriakosBot',
+  'research.hadrian.io', 'YaritaiAI-FactCheck', 'disclaimer-scantor-snek.pocs.work',
+  'personal-agent', 'site-check', 'Content Screenshots Service',
+  'PlayStore-Google', 'amazon-QBusiness', 'Google-NotebookLM',
+  'RootEvidence', 'LectorDeTiendas', 'bitdiscovery',
+  'Trustpilot-websitescreenshotcreator', 'OASStoreFinderService', 'pageburst',
+  'Google-Macaron-Detection-Automation', 'Google-Websight',
 ]);
 // Whole User-Agents (compared after trimming, case-insensitive) that no browser sends.
 // The empty string covers a missing or blank header. Kept exact because these words

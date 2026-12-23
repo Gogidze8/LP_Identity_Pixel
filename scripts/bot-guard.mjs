@@ -16,6 +16,16 @@ export const HEADER_PROBES = Object.freeze([
     Referer: 'https://probe.invalid/' } },
   { label: 'renderer-139', headers: {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.7258.139 Safari/537.36' } },
+  { label: 'chromium-148', headers: {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36',
+    'sec-fetch-dest': 'script', 'sec-ch-ua': '"Not/A)Brand";v="99", "Chromium";v="148"',
+    'accept-language': 'en-US,en;q=0.9', 'sec-fetch-storage-access': 'none' } },
+  { label: 'hintless-123', headers: {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
+    'sec-fetch-dest': 'script' } },
+  { label: 'iqor-156', headers: {
+    'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.47 Safari/537.36',
+    'sec-fetch-dest': 'script', 'sec-ch-ua': '"Not:A-Brand";v="8", "Chromium";v="156"', Referer: 'https://www.iqor.com/' } },
 ]);
 
 const DIRECTORY = process.env.BOT_GUARD_STATE_DIR || '/app/bot-state';

@@ -8,7 +8,76 @@ import { BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, botSignature, humanEventSQL } fr
 import { createListener } from '../src/server.mjs';
 import { rawRow, organizedRow, payloadRow } from '../src/transform.mjs';
 import { verifyEnforcement, audit, probeRequest, NETWORK_PROBES, HEADER_PROBES } from '../scripts/bot-guard.mjs';
-import { blockedNetwork, headerShape, ReloadLimiter, BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
+import { AutomationFilter, blockedNetwork, headerShape, ReloadLimiter, BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
+
+test('v6 requires the reviewed headers together, and scopes the monitor to its site', () => {
+  const filter = new AutomationFilter();
+  const probe = label => Object.fromEntries(Object.entries(HEADER_PROBES.find(p => p.label === label).headers)
+    .map(([name,value]) => [name.toLowerCase(),value]));
+  const chrome = probe('chromium-148');
+  assert.equal(filter.match(chrome, 'site.test', '', true), 'chromium-148');
+  for (const key of Object.keys(chrome)) {
+    assert.equal(filter.match({...chrome, [key]: 'other'}, 'site.test', '', true), null, key);
+  }
+  const old = probe('hintless-123');
+  for (const key of ['accept-language','sec-ch-ua']) {
+    assert.equal(filter.match({...old, [key]: 'present'}, 'site.test', '', true), null);
+  }
+  const monitor = probe('iqor-156');
+  for (const site of ['elsewhere.test','iqor.com.evil.test','notiqor.com','']) {
+    assert.equal(filter.match(monitor, site, '', true), null);
+  }
+  assert.equal(filter.match(monitor, 'iqor.com', '', true), 'iqor-156');
+});
+
+test('Lounge needs four addresses in two minutes, expires and never tracks other sites', () => {
+  let time = 0;
+  const filter = new AutomationFilter(() => time);
+  const headers = {
+    'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36',
+    'sec-ch-ua': '"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
+    'sec-fetch-dest': 'script', 'accept-language': 'en-US,en;q=0.9', 'sec-fetch-storage-access': 'active',
+  };
+  const site = 'loungewagon.com';
+  for (let i=0; i<10; i++) {
+    assert.equal(filter.match(headers, site, 'same-ip', true), null);
+    assert.equal(filter.match(headers, site, String(i), false), null);
+    assert.equal(filter.match(headers, 'other.test', String(i), true), null);
+  }
+  for (const ip of ['a','b']) assert.equal(filter.match(headers, site, ip, true), null);
+  time += 120000;
+  for (const ip of ['c','d','e']) assert.equal(filter.match(headers, site, ip, true), null);
+  assert.equal(filter.match(headers, 'www.'+site, 'f', true), 'lounge-burst');
+  assert.equal(filter.match(headers, site, 'd', false), 'lounge-burst');
+  assert.equal(filter.match(headers, 'other.test', 'd', true), null);
+  assert.equal(filter.match({...headers,'accept-language':'en'}, site, 'd', true), null);
+  for (let i=0; i<100; i++) filter.match(headers, site, String(i), true);
+  assert.equal(filter.recent.size, 4);
+  time += 120000;
+  assert.equal(filter.match(headers, site, 'd', false), null);
+});
+
+test('v6 also denies direct posts to both identity aliases without recording payloads', async t => {
+  const logDir = await mkdtemp(path.join(os.tmpdir(),'bot-forms-'));
+  const listener = await createListener({ logDir, logMaxBytes:1048576, maxBodyBytes:1048576, responseMode:'pixel', pixelGeoAllow:['US'] });
+  await new Promise(resolve => listener.server.listen(0,'127.0.0.1',resolve));
+  t.after(async () => { await listener.close(); await rm(logDir,{recursive:true,force:true}); });
+  const url = `http://127.0.0.1:${listener.server.address().port}`;
+  for (const Host of ['cdn.rktad.com','fortnum.leadpipe.com']) {
+    for (const pathname of ['/id', '/id/']) {
+      for (const headers of [...HEADER_PROBES.slice(2).map(p=>p.headers), {'User-Agent':'Mozilla/5.0 telnyx_bot'}]) {
+        const response = await probeRequest(url+pathname, {method:'POST',
+          headers:{Host, ...headers, 'sec-fetch-dest':'empty'}, body:'private-form-data'});
+        assert.equal(response.status,403);
+        assert.equal(await response.text(),'');
+      }
+    }
+  }
+  await listener.writer.close();
+  const text = (await Promise.all((await readdir(logDir)).map(f=>readFile(path.join(logDir,f),'utf8')))).join('');
+  assert.ok(!text.includes('private-form-data'));
+  assert.equal(text.trim().split('\n').filter(l=>JSON.parse(l).event==='bot_blocked').length,16);
+});
 
 test('only reviewed complete automation tokens match; ordinary browser/device names stay allowed', () => {
   for (const token of BOT_SIGNATURES) {

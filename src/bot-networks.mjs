@@ -111,6 +111,56 @@ export function headerShape({ userAgent, accept, secFetchSite = null, secChUa, r
   return null;
 }
 
+const desktop = (platform, version) =>
+  `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
+const windows = 'Windows NT 10.0; Win64; x64';
+const linux = 'X11; Linux x86_64';
+const chromium148 = desktop(windows, '148.0.0.0');
+const chrome123 = desktop(windows, '123.0.0.0');
+const monitor = desktop(linux, '156.0.8078.47');
+const lounge = new Map([
+  [desktop(linux, '159.0.0.0'), '"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"'],
+  [desktop(linux, '154.0.0.0'), '"Chromium";v="154", "Google Chrome";v="154", "Not A(Brand";v="99"'],
+]);
+
+// Limit the two rotating profiles to this site and a live burst. A single
+// address cannot start or perpetuate a block. Never count provider POSTs
+// as separate loads. State is bounded, local to the listener and expires.
+export class AutomationFilter {
+  constructor(now = Date.now) {
+    this.now = now;
+    this.recent = new Map();
+  }
+
+  match(headers, site, ip, loader) {
+    const ua = headers['user-agent'];
+    const hints = headers['sec-ch-ua'];
+    const language = headers['accept-language'];
+    const storage = headers['sec-fetch-storage-access'];
+    if (loader && headers['sec-fetch-dest'] !== 'script') return null;
+    if (ua === chromium148 && hints === '"Not/A)Brand";v="99", "Chromium";v="148"'
+        && language === 'en-US,en;q=0.9' && storage === 'none') return 'chromium-148';
+    if (ua === chrome123 && hints === undefined && !language) return 'hintless-123';
+    if (ua === monitor && (site === 'iqor.com' || site === 'www.iqor.com')
+        && hints === '"Not:A-Brand";v="8", "Chromium";v="156"') return 'iqor-156';
+    if ((site !== 'loungewagon.com' && site !== 'www.loungewagon.com')
+        || !hints || lounge.get(ua) !== hints || storage !== 'active'
+        || language !== 'en-US,en;q=0.9') return null;
+
+    const now = this.now();
+    for (const [address, at] of this.recent) {
+      if (now - at < 120000) break;
+      this.recent.delete(address);
+    }
+    if (loader && ip) {
+      this.recent.delete(ip);
+      this.recent.set(ip, now);
+      if (this.recent.size > 4) this.recent.delete(this.recent.keys().next().value);
+    }
+    return this.recent.size === 4 ? 'lounge-burst' : null;
+  }
+}
+
 // Sustained reload loops: one IP loading one site more than `limit` times in a rolling
 // window is blocked on that site for `penaltyMs`. The busiest human-looking IP in 28
 // days peaked near 620 loads of one site in an hour; the two loops ran 1,386-3,417/hour.

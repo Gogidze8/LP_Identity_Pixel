@@ -1,3 +1,11 @@
+### December 23, 11:18 UTC — Bot policy v6
+
+Both Pixel hosts now use capture `1.3.6-botpolicy6` and guard `1.1.6-botpolicy6`. The hourly check expects 508 blocks and two controls. The dynamic Lounge Wagon rule is tested offline to avoid manufacturing a burst in production. It requires the exact Linux Chrome 154 or 159 request headers on that site and four different source addresses loading the script in a rolling two minutes. It allows the initial loads and expires as addresses age out. The state belongs to one collector and clears on restart. The Windows 123 and Chromium 148 combinations also reject direct POSTs. iQor matching is site-specific.
+
+Check aggregate `bot_signature` counts in the capture journal. Internal guard probes are included there. Use the public edge log for external 403 counts. These blocks never enter raw replay or the identity feeds. The separate IP2Company scheduler filters the 35 named agents from the form export. Original journals and prior results are unchanged. Existing consumer links have not been withdrawn. Keep watching for legitimate losses and previously reported provider alerts.
+
+For rollback, pin capture `1.3.5-capture-journal` and guard `1.1.5-guard-heartbeat` with builds disabled. Use the separate-journal candidate and Caddy admin switch procedure described below. Keep the primary journal and log mounts. Drain and verify the candidate journal before removing the temporary container. Recreate only capture and guard. Never move a checkpoint back.
+
 ### December 22, 15:40 UTC — Shared filesystem allocation
 
 Keep the verified runtime setting of 512 blocks in `/sys/fs/ext4/md2/mb_group_prealloc` for the current mount. Before any future change, check `findmnt -no SOURCE,FSTYPE,OPTIONS /projects` for /dev/md2 and ext4, then check the current sysfs value and `errors_count`. This is a shared filesystem. No automatic reapplication at boot was installed. A reboot or fresh mount can restore the old 640-block default. The kernel trace showed repeated long stripe-aligned searches at 640 and fast allocations at 512. The 640-block on-disk stripe width, barriers, journal settings and checkpoint protocol are unchanged.

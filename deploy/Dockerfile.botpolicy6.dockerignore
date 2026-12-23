@@ -1,0 +1,5 @@
+*
+!src/server.mjs
+!src/bot-policy.mjs
+!src/bot-networks.mjs
+!scripts/bot-guard.mjs

@@ -1,3 +1,31 @@
+December 23, 11:18 UTC — Bot policy v6 live on both identity hosts
+
+Only the Pixel capture and guard were replaced. The new images are
+identity-pixel/app:1.3.6-botpolicy6 and identity-pixel/app:1.1.6-botpolicy6.
+deploy/Dockerfile.botpolicy6 builds both from the previous production images.
+The existing worker, publication feeds, history and replay offsets were kept.
+Ingress rejects these requests before reading the body or emitting identity
+events. The worker currently uses its prior policy for historical data.
+
+The policy adds 35 named agents, exact request combinations for Chromium
+148 and Windows Chrome 123, the iQor monitor and a scoped Lounge Wagon
+burst check. Form export filtering is independent in IP2Company. No shared
+IP range, browser version or customer website was blocked wholesale.
+
+All 259 Node and 38 Python tests passed. Replaying selected request headers
+from the 48 hours ending Dec 23 10:45 UTC matched 36,730 GETs and 159,745
+POSTs. These are historical request counts, including follow-up POSTs.
+Candidate and replacement each passed 508 blocked probes, two browser
+controls, 16 direct POST checks and two additional browser controls.
+
+The edge routed to the separately journaled candidate at 11:18:16 and
+returned to capture:8876 at 11:18:37. The candidate drained with exit 0.
+Its 1,185,297-byte file and the previous 222,898,233-byte file replayed
+through EOF with zero pending ranges. The guard passed at 11:18:39. The
+first 875 successful edge requests through 11:20:17 matched their capture
+IDs. No 5xx or unfinished response in that sample. Existing provider alert
+and identification windows still include pre-deployment traffic.
+
 December 22, 15:40:26 UTC — Live ext4 small-file allocation test on /projects.
 
 The shared /dev/md2 filesystem now uses runtime mb_group_prealloc=512
