@@ -139,3 +139,34 @@ import {PRIMARY_CLOCK_SQL} from './scripts/identity_health.mjs';
 const [bridgeClock]=await store.select(PRIMARY_CLOCK_SQL);
 assert.equal(bridgeClock.results,bridgeClock.feed);
 assert.equal(bridgeClock.feed,bridgeClock.committed);
+
+// Disable one pixel after a previously confirmed form. The other fixtures
+// above demonstrate the default on path, including exact and remembered leads.
+import { loadFormSettings } from './src/form-settings.mjs';
+const switchAt=start+1200000;
+const configChange={source_pixel_id:pixel,at_ms:switchAt,use_form_identity:false};
+await writeFile(stateDir+'/form-identity-settings.json',JSON.stringify({version:1,changes:[configChange]}));
+const disabledPolicy=await loadFormSettings();
+const providerPage=laterKey(),formAlone=laterKey(),visitAgain=laterKey();
+await insert('pixel_identity.raw_requests',[
+  ...activeVisit(providerPage,1210000,'pixel',web,second),
+  ...activeVisit(formAlone,1220000),...activeVisit(visitAgain,1230000),
+]);
+await change({...withEmail(providerPage,second),observed_at:stamp(start+1210100),loader_observed_at:stamp(start+1210000)});
+await offer([form(providerPage,address,true,1211000),form(formAlone,address,false,1221000)]);
+const skipped=await run({...refresh,settings:disabledPolicy,fast:true});
+assert.equal(skipped.skipped_by_policy,2);
+assert.equal((await store.observations([providerPage,formAlone])).length,0);
+assert.equal((await store.prior([providerPage,formAlone])).length,0);
+await returnRun({settings:disabledPolicy,endMs:start+1300000});
+const postSwitchReturns=await returnRows();
+for (const page of [providerPage,formAlone,visitAgain]) assert.equal(rowFor(postSwitchReturns,page),undefined);
+assert.ok(rowFor(postSwitchReturns,firstReturn));
+await runBridge({settings:disabledPolicy});
+const afterSwitch=await primaryRead();
+assert.equal(rowFor(afterSwitch,providerPage).canonical_sha256,digest(second));
+assert.equal(rowFor(afterSwitch,formAlone),undefined);
+assert.equal(rowFor(afterSwitch,visitAgain),undefined);
+assert.deepEqual(rowFor(afterSwitch,firstReturn),rowFor(bridgeRows,firstReturn));
+assert.equal((await runBridge({settings:disabledPolicy})).published,0);
+console.log('PASS explicit off skips typed and submitted forms and memory, retaining historical links and new provider results');

@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { formSettings, loadFormSettings } from './form-settings.mjs';
 import { pathToFileURL } from 'node:url';
 import { atomicObservation, atomicState, readCheckpoint } from './identity-checkpoint.mjs';
 import { createFormPublisher, publicationTime } from './identity-change-feed.mjs';
@@ -118,7 +119,7 @@ function publication(decision, forms, profiles) {
 
 // Each page is evaluated as a set, never as independent MD5/SHA or individual
 // form rows. Late evidence may replace or withdraw just this visit's choice.
-export async function resolvePages(keys, { store, cutoff, publish, stats }, incoming = new Map()) {
+export async function resolvePages(keys, { store, cutoff, publish, stats, settings = formSettings() }, incoming = new Map()) {
   if (!keys.length) return;
   const observations = grouped(await store.observations(keys));
   const mature = keys.filter(key => incoming.has(pageKey(key))
@@ -134,9 +135,15 @@ export async function resolvePages(keys, { store, cutoff, publish, stats }, inco
     const accepted = [];
     for (const key of slice) {
       const id = pageKey(key);
-      const saved = observations.get(id) || [];
+      const loaderMs = events.get(id)?.find(e => e.event_kind === 'loader')?.received_ms;
+      const allowed = row => settings.allows(key.source_pixel_id, loaderMs, row.observed_ms);
+      const saved = (observations.get(id) || []).filter(allowed);
       const seen = new Map(saved.map(row => [row.request_id, row]));
       for (const row of incoming.get(id) || []) {
+        if (!allowed(row)) {
+          stats.skipped_by_policy = (stats.skipped_by_policy || 0) + 1;
+          continue;
+        }
         if (!eligibleObservation(row, events.get(id) || [])) {
           stats.rejected_events = (stats.rejected_events || 0) + 1;
           continue;
@@ -219,7 +226,7 @@ async function readCursor(file, store, frontier, revision) {
   return state;
 }
 
-export async function runForms({ inbox, stateDir, store, completedMs, revision, fast = false, now = Date.now, budgetMs = 45000 }) {
+export async function runForms({ inbox, stateDir, store, completedMs, revision, fast = false, now = Date.now, budgetMs = 45000, settings = formSettings() }) {
   const deadline = now() + budgetMs;
   const info = await lstat(inbox);
   if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)
@@ -258,7 +265,8 @@ export async function runForms({ inbox, stateDir, store, completedMs, revision, 
   // The initial decision may use fully replayed inputs immediately.
   // Keep the original watermark and files for the later settlement pass.
   const horizon=fast ? cutoff+VISIT_MS : cutoff;
-  const context = { store, cutoff:horizon, publish, stats };
+  stats.form_disabled_pixels = settings.disabled;
+  const context = { store, cutoff:horizon, publish, stats, settings };
   // Read the watermark before listing files. Keep the original private bytes
   // until both input streams have passed the full page window.
   const names = await readdir(inbox);
@@ -398,7 +406,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       return value;
     }]));
     phase = 'handoff';
-    const stats = await runForms({ fast:Boolean(process.env.IDENTITY_PRIMARY_START), inbox: process.env.IDENTITY_FORM_INBOX, stateDir: '/app/state',
+    const stats = await runForms({ settings:await loadFormSettings(), fast:Boolean(process.env.IDENTITY_PRIMARY_START), inbox: process.env.IDENTITY_FORM_INBOX, stateDir: '/app/state',
       completedMs: Math.min(horizon, Date.parse(progress.completed_until)), revision: config.referenceRevision, store });
     phase = 'health';
     const report = { event: 'identity_form_cycle', at: new Date().toISOString(), ...stats,

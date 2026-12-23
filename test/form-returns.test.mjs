@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { browserScope,digest,verifiedBrowserVisit,VISIT_MS } from '../src/form-identity.mjs';
 import { choiceForReturn,ruleForPage,settledReturnEnd,runReturns } from '../src/form-returns.mjs';
+import { formSettings } from '../src/form-settings.mjs';
 import { assessReturnOperations } from '../scripts/identity_health.mjs';
 
 const start=Date.parse('2026-03-01T10:00:00Z'), pixel=randomUUID(), browser=digest('browser');
@@ -29,6 +30,18 @@ function item(page,outcome='identify') {
 const timeline=(ms,email='alpha@example.org',seed=true)=>({...key(),email,source_result_id:digest(email+ms),
   scope_key:scope,form_ms:start+ms,seed,ordinary:seed});
 const pick=(time,rules,page=key())=>choiceForReturn(page,{loader_ms:start+time,scope},rules)?.email;
+test('off stops a remembered person and on requires a new form before remembering again',()=>{
+  const off={source_pixel_id:pixel,at_ms:start+2000,use_form_identity:false};
+  const settings=formSettings({version:1,changes:[off,{...off,at_ms:start+4000,use_form_identity:true}]});
+  const prior={...key(),scope_key:scope,loader_ms:start,form_ms:start+100,seed:true,email:'before@example.org'};
+  const fresh={...prior,...key(),loader_ms:start+4000,form_ms:start+4200,email:'new@example.org'};
+  const rules=[prior,fresh];
+  const match=offset=>choiceForReturn(key(),{loader_ms:start+offset,scope},rules,settings)?.email;
+  assert.equal(match(1000),prior.email);
+  assert.equal(match(2000),undefined);
+  assert.equal(match(4100),undefined);
+  assert.equal(match(4500),fresh.email);
+});
 
 test('only active, human, consistent, persistent first-party posts can identify a browser',()=>{
   const page=key(), [loader,post]=entries(page);

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+exec flock -x state/form-identity-settings.lock node scripts/form-identity-setting.mjs "$@"

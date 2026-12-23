@@ -5,6 +5,7 @@ import {sourceResultId} from '../src/identity-enrich-core.mjs';
 import {digest} from '../src/form-identity.mjs';
 import {evidence,primaryId,timeline,votesFor} from '../src/primary-policy.mjs';
 import {assessPrimary} from '../scripts/identity_health.mjs';
+import {formSettings} from '../src/form-settings.mjs';
 
 const key={source_pixel_id:randomUUID(),pppid:randomUUID()};
 const start=1797936000000;
@@ -18,6 +19,20 @@ const row=(post,address,pid=null)=>({...key,source:'rktad',source_result_id:sour
 const a='a@sample.test',b='b@sample.test',li=makePost('li',a),td=makePost('td',a),fxf=makePost('fxf',b);
 const pid='1'.repeat(32);
 const x=row(li,a),y=row(fxf,b);
+test('explicit off ignores existing direct and remembered decisions and keeps independent provider voting',()=>{
+  const settings=formSettings({version:1,changes:[{source_pixel_id:key.source_pixel_id,at_ms:start,use_form_identity:false}]});
+  const stale={...y,source:'ip_form',action:'identify'};
+  const memory={...y,source:'ip_form_return',action:'assign'};
+  const choose=(providers,events)=>evidence({...key,loader_ms:start},providers,stale,memory,[loader,...events],
+    [{...key,email:b,submitted:true,observed_ms:start+500}],settings);
+  assert.equal(choose([],[]).winner,null);
+  assert.equal(choose([x],[li]).reason,'single');
+  assert.equal(choose([x,y],[li,fxf]).reason,'rank_li');
+  const vote=choose([x,y],[li,td,fxf]);
+  assert.equal(vote.reason,'agreement');
+  assert.equal(vote.winner.canonical_sha256,digest(a));
+  assert.equal(vote.label,'');
+});
 const input=(providers,events=[loader,li,td,fxf])=>evidence(key,providers,null,null,events,[]);
 const unique=input([x],[loader,li]);
 const split=input([x,y]);

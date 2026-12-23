@@ -7,7 +7,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const sha = /^[a-f0-9]{64}$/;
 const md5 = /^[a-f0-9]{32}$/;
 const columns = 'agent_key,email,observed_ms,page_host,pppid,request_id,run_key,source_pixel_id,submitted';
-const validId = value => typeof value === 'string' && uuid.test(value);
+export const validId = value => typeof value === 'string' && uuid.test(value);
 const domain = value => (value || '').toLowerCase().replace(/^www\./, '');
 const distinct = values => new Set(values).size;
 export const pageKey = row => row.source_pixel_id + ':' + row.pppid;

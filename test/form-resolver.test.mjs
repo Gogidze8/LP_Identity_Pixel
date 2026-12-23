@@ -7,6 +7,7 @@ import test from 'node:test';
 import { digest, pageKey, VISIT_MS } from '../src/form-identity.mjs';
 import { replayThrough, runForms } from '../src/form-resolver.mjs';
 import { providerResults } from '../src/form-identity-store.mjs';
+import { formSettings } from '../src/form-settings.mjs';
 
 const start = Date.parse('2026-03-01T10:00:00Z');
 const now = start + 3 * VISIT_MS;
@@ -94,6 +95,38 @@ async function fixture(t) {
     run: changes => runForms({ inbox, stateDir, store, completedMs: now, now: () => now, revision: digest('rev'), ...changes }),
   };
 }
+
+test('off ignores typed and submitted evidence without stalling acknowledgement or publishing a lead', async t => {
+  const f = await fixture(t);
+  const typed = f.form('typed@example.org'), submitted = f.form('corrected@example.org', true);
+  const settings = formSettings({version:1,changes:[{source_pixel_id:typed.source_pixel_id,at_ms:start,use_form_identity:false}]});
+  await f.offer([typed,submitted]);
+  const stats = await f.run({settings,fast:true});
+  assert.equal(stats.skipped_by_policy,2);
+  assert.equal(stats.acknowledged,1);
+  assert.equal(f.observations.length,0);
+  assert.equal(f.evaluations.size,0);
+  assert.equal(f.published.length,0);
+  assert.equal((await f.run({settings})).published,0);
+});
+
+test('switches are isolated by pixel in the same handoff even when page IDs match',async t=>{
+  const f=await fixture(t);
+  const off=f.form('off@example.org',true);
+  const on={...f.form('on@example.org',true),source_pixel_id:randomUUID()};
+  const loaders=await f.store.events();
+  f.store.events=async()=>[...loaders,{...loaders[0],source_pixel_id:on.source_pixel_id}];
+  const settings=formSettings({version:1,changes:[
+    {source_pixel_id:off.source_pixel_id,at_ms:start+500,use_form_identity:false},
+  ]});
+  await f.offer([off,on]);
+  const stats=await f.run({settings});
+  assert.equal(stats.skipped_by_policy,1);
+  assert.equal(stats.form_disabled_pixels,1);
+  assert.deepEqual(f.observations,[on]);
+  assert.deepEqual(f.published.map(r=>r.source_pixel_id),[on.source_pixel_id]);
+  assert.equal(f.published[0].payload.email,on.email);
+});
 
 test('a later submitted address across batches wins on the first publication and remains idempotent', async t => {
   const f = await fixture(t);

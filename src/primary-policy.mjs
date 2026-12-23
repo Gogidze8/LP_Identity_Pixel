@@ -30,7 +30,7 @@ export function votesFor(page, events, providers) {
   return Object.fromEntries([...legs].filter(([,v])=>v.size===1).map(([k,v])=>[k,[...v][0]]));
 }
 
-export function evidence(page, providers, direct, returned, events, forms) {
+export function evidence(page, providers, direct, returned, events, forms, settings) {
   const proof = verifiedBrowserVisit(events);
   const successful = providers.filter(p=>p.status==='success').sort(byId);
   const emails = unique(successful.map(p=>p.canonical_sha256)).sort();
@@ -40,6 +40,12 @@ export function evidence(page, providers, direct, returned, events, forms) {
     votes:proof ? votesFor(page,events,providers) : {}, emails, label:'', reason:'unresolved', winner:null};
   const pick = (reason,winner) => ({...result,reason,winner});
   const hold = reason => pick(reason,null);
+  // Recheck the verified loader before using any form evidence, including
+  // submitted labels and old actions that may still exist in the source.
+  if (settings && !settings.allows(page.source_pixel_id,result.time)) {
+    direct = returned = null;
+    forms = [];
+  }
   // A single exact provider match has no direct feed record. Reuse the
   // original validation to recognize it and to label submitted examples.
   const decision = forms.length ? decideVisit(forms,events,providers) : null;

@@ -2,6 +2,23 @@
 
 **Live on the source since 2026-12-21.** The IP2Company scheduler, Identity worker and backup guard are enabled in their respective root Compose files. The separate API reader path is available. The API application still requires the [consumer changes](FORM_IDENTITY_API.md). Deployment details and verified coverage are in [the handoff](HANDOFF.md).
 
+## Per-pixel form setting
+
+`use_form_identity` defaults to true. A switch applies to one source Pixel UUID and all domains using it. It controls identification only. The IP2Company collector and its private handoff still run. The API continues to consume the prepared selection. No dashboard control or remote settings endpoint is installed by this change.
+
+From the project directory on the Pixel host, use the following commands with the actual Pixel UUID. Use the wrapper to serialize concurrent writes.
+
+```sh
+scripts/form-identity-setting list
+scripts/form-identity-setting "$PIXEL_ID" status
+scripts/form-identity-setting "$PIXEL_ID" off
+scripts/form-identity-setting "$PIXEL_ID" on
+```
+
+The worker reads settings once per job without a restart. A switch takes effect at the recorded server time. Visits starting while disabled use only provider evidence, including the usual agreement and ranking rules. Submitted and typed addresses do not create or override leads, label those visits, or establish new browser memory. A form must be in the same enabled period as its page load. When re-enabled, a new eligible form is needed to establish memory. Delayed processing, rechecks and backfill use the original visit time. Toggling the setting does not purge prior identities or raw data.
+
+Use `scripts/form-identity-setting init` only during first installation before enabling the worker. The private file `state/form-identity-settings.json` is part of the operational state backup. Preserve its timestamped history. A missing or malformed file stops the affected jobs before checkpoint advancement. Restore the current file from trusted state in that case. The form and primary job reports include `form_disabled_pixels`. The form job also records `skipped_by_policy` when it skips evidence, which can include repeat evaluations during settlement.
+
 ## Data flow
 
 IP2Company keeps the existing form collector and the three IP/form domains. Its existing scheduler job reads acknowledged, complete capture lines and writes a private batch to a dedicated directory. No browser code, cookies, IP collection, raw hashes, provider legs, replay checkpoints, listener routes or web responses change.

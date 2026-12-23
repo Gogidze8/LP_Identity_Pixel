@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { formSettings, loadFormSettings } from './form-settings.mjs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { atomicObservation } from './identity-checkpoint.mjs';
@@ -48,19 +49,21 @@ function summary(page) {
     profile_pid_all:w.profile_pid_all??null,decision:resultDecision(output(page))}};
 }
 
-async function prepare(db,pages,caps,version) {
+async function prepare(db,pages,caps,version,settings) {
   const candidates=group(await db.providers(pages));
-  const actions=group(await db.decisions(pages,caps));
+  const allowed=p=>settings.allows(p.source_pixel_id,p.loader_ms);
+  const formPages=pages.filter(allowed);
+  const actions=group(formPages.length ? await db.decisions(formPages,caps) : []);
   const relevant=pages.filter(p=>actions.has(pageKey(p)) || candidates.get(pageKey(p))?.some(r=>r.status==='success'));
   const events=group(await chunks(relevant,db.events,500));
-  const forms=group(await db.observations(relevant));
+  const forms=group(await db.observations(relevant.filter(allowed)));
   const previous=group(await db.scopes(pages));
   const bindings=[],updates=[],fresh=new Map(),scopes=new Set();
   for (const page of pages) {
     const id=pageKey(page);
     const rows=actions.get(id)||[];
     const item=evidence(page,candidates.get(id)||[],rows.find(r=>r.source==='ip_form'),
-      rows.find(r=>r.source==='ip_form_return'),events.get(id)||[],forms.get(id)||[]);
+      rows.find(r=>r.source==='ip_form_return'),events.get(id)||[],forms.get(id)||[],settings);
     fresh.set(id,item);
     const old=previous.get(id)||[];
     if (!old.some(r=>r.scope_key===item.scope)) bindings.push({...key(page),scope_key:item.scope});
@@ -116,7 +119,7 @@ async function reconcile(db,{fresh,decisions},caps,version,publish,stats) {
   stats.withdrawals+=changes.filter(r=>r.status!=='success' && current.get(r.source_result_id)?.status==='success').length;
 }
 
-export async function runPrimary({db,stateDir,start,covered,preview=covered,now=Date.now,limit=4000,batch=1000}) {
+export async function runPrimary({db,stateDir,start,covered,preview=covered,now=Date.now,limit=4000,batch=1000,settings=formSettings()}) {
   if (!timeOk(start) || !timeOk(covered) || !timeOk(preview) || preview<covered || preview>now() || start>now()
     || !Number.isInteger(limit) || limit<1 || limit>10000 || !Number.isInteger(batch) || batch<1 || batch>1500) throw new Error('Invalid primary window');
   const publisher=createPrimaryPublisher({query:db.query,directory:path.join(stateDir,'primary-outbox')});
@@ -129,7 +132,7 @@ export async function runPrimary({db,stateDir,start,covered,preview=covered,now=
     state.version=tick(state.version,now);
     await db.save({...state,busy});
   };
-  const stats={inputs:0,processed:0,agreements:0,repeats:0,published:0,withdrawals:0};
+  const stats={inputs:0,processed:0,agreements:0,repeats:0,published:0,withdrawals:0,form_disabled_pixels:settings.disabled};
   const caps=await db.caps();
   const pending=new Map(state.pending.map(p=>[pageKey(p),p]));
   const floor={us:String(BigInt(start)*1000n),id:''};
@@ -185,7 +188,7 @@ export async function runPrimary({db,stateDir,start,covered,preview=covered,now=
   const pages=catchingUp?[]:ready.slice(0,batch);
   if (pages.length) {
     await save(true);
-    const prepared=await prepare(db,pages,caps,state.version);
+    const prepared=await prepare(db,pages,caps,state.version,settings);
     await reconcile(db,prepared,caps,state.version,async rows=>{
       clock=BigInt(tick(clock,now));
       for (const row of rows) {
@@ -227,7 +230,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const db=Object.fromEntries(Object.entries(store).map(([name,fn])=>[name,async(...args)=>{
       phase=name;const result=await fn(...args);phase='derive';return result;
     }]));
-    const stats=await runPrimary({db,stateDir:'/app/state',start:Date.parse(process.env.IDENTITY_PRIMARY_START),covered:returns.covered_ms,
+    const stats=await runPrimary({settings:await loadFormSettings(),db,stateDir:'/app/state',start:Date.parse(process.env.IDENTITY_PRIMARY_START),covered:returns.covered_ms,
       preview:returns.preview_ms??returns.covered_ms});
     const report={event:'identity_primary_cycle',...stats,elapsed_ms:Date.now()-started,finished_ms:Date.now()};
     await atomicObservation('/app/state/primary-health.json',report);

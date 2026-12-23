@@ -3,6 +3,7 @@
 !src/identity-enrich.mjs
 !src/identity-change-feed.mjs
 !src/form-identity.mjs
+!src/form-settings.mjs
 !src/form-identity-store.mjs
 !src/form-resolver.mjs
 !src/form-returns.mjs

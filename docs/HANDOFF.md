@@ -1,3 +1,9 @@
+### December 23, 14:37 UTC — Optional form matching
+
+Worker `1.2.20-form-settings` is live. All pixels were enabled at launch. Manage a source Pixel UUID with `scripts/form-identity-setting "$PIXEL_ID" off`, `on` or `status` on this host. See [form settings](FORM_IDENTITY.md#per-pixel-form-setting). No dashboard or API change was made. Keep the timestamped policy in `state/form-identity-settings.json` through recovery. Never initialize over lost settings. Disabled visits use provider-only decisions and cannot seed or inherit a remembered form. Re-enabling requires a fresh form to establish memory.
+
+The worker was replaced between successful slices. Its original restart policy, schedules and checkpoint files are intact. The preceding image `1.2.19-fast-primary` ignores all opt-outs. Only roll back to it before the first opt-out. After an opt-out, keep a policy-aware worker or pause publication until one can run. Preserve all outboxes and cursors. The shared capture, IP form export and API feed contract are unchanged.
+
 ### December 23, 11:18 UTC — Bot policy v6
 
 Both Pixel hosts now use capture `1.3.6-botpolicy6` and guard `1.1.6-botpolicy6`. The hourly check expects 508 blocks and two controls. The dynamic Lounge Wagon rule is tested offline to avoid manufacturing a burst in production. It requires the exact Linux Chrome 154 or 159 request headers on that site and four different source addresses loading the script in a rolling two minutes. It allows the initial loads and expires as addresses age out. The state belongs to one collector and clears on restart. The Windows 123 and Chromium 148 combinations also reject direct POSTs. iQor matching is site-specific.

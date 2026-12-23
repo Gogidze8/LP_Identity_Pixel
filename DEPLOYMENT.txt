@@ -1,3 +1,23 @@
+December 23, 14:37:46 UTC — Per-pixel form identity settings live
+
+Only the existing worker changed, from identity-pixel/app:1.2.19-fast-primary
+to identity-pixel/app:1.2.20-form-settings. All pixels are on by default.
+Run scripts/form-identity-setting list from the project directory. For one
+pixel, use scripts/form-identity-setting "$PIXEL_ID" status, off or on.
+Preserve state/form-identity-settings.json with the existing checkpoints.
+See docs/FORM_IDENTITY.md for timing, re-enabling and first installation.
+
+The last backfill slice completed at 14:37:45. The old scheduler stopped
+cleanly with no active children. Its four outboxes were empty and all six
+checkpoint files plus the policy file matched across the stop. The new
+worker uses unless-stopped. The other 17 containers stayed up. All eight
+initial scheduled jobs passed. The form job processed 32 input events and
+the primary job processed 451 pages with 10 direct and 30 remembered form
+choices. No pages were ready and outstanding. All three primary publication
+versions matched. No sites were disabled and no historical links rewritten
+by the switch. 265 Node tests, 38 Python tests and the isolated ClickHouse
+fixture passed, including disabled visits and provider-only publication.
+
 December 23, 11:18 UTC — Bot policy v6 live on both identity hosts
 
 Only the Pixel capture and guard were replaced. The new images are

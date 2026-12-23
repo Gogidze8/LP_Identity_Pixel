@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { formSettings, loadFormSettings } from './form-settings.mjs';
 import { readFile,readdir } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { atomicObservation } from './identity-checkpoint.mjs';
@@ -45,12 +46,15 @@ export function ruleForPage(key, forms, events) {
 // A timeline uses the actual form time, never the order in which historical
 // files, graph changes or corrections were published. The current page itself
 // can use its own form. An earlier unrelated page cannot see a future form.
-export function choiceForReturn(page, proof, rules) {
+export function choiceForReturn(page, proof, rules, settings = formSettings()) {
   if (!proof || !isPage(page)) return null;
+  const since = settings.enabledSince(page.source_pixel_id, proof.loader_ms);
+  if (since === null) return null;
   let own = null, current = null;
   const times = new Map();
   for (const rule of rules) {
     if (rule.scope_key !== proof.scope || rule.source_pixel_id !== page.source_pixel_id) continue;
+    if (rule.form_ms < since || rule.loader_ms < since) continue;
     if (rule.pppid === page.pppid) { own=rule; continue; }
     if (rule.form_ms >= proof.loader_ms) continue;
     if (!times.has(rule.form_ms)) times.set(rule.form_ms,[]);
@@ -112,7 +116,7 @@ async function deriveRules(keys,store) {
 // The time window is half open and keyed by the first verified post.
 // Larger windows split before work is acknowledged. A prior assignment is
 // revisited even if its original form or browser association was withdrawn.
-async function scanWindow(store, from, end) {
+async function scanWindow(store, from, end, settings) {
   const candidates=await store.candidates(from,end);
   if (!candidates) return null;
   const priorRows=await store.prior(from,end);
@@ -132,7 +136,7 @@ async function scanWindow(store, from, end) {
     for (const key of part) {
       const k=pageKey(key),proof=verifiedBrowserVisit(events.get(k)||[]);
       if (proof && (proof.post_ms<from || proof.post_ms>=end)) continue;
-      const choice=proof && choiceForReturn(key,proof,histories.get(proof.scope)||[]);
+      const choice=proof && choiceForReturn(key,proof,histories.get(proof.scope)||[],settings);
       if (proof) verified++;
       if (choice) { assigned++; if (choice.pppid===key.pppid) switches++; }
       const result=resultFor(key,proof,choice,prior.get(k));
@@ -142,7 +146,7 @@ async function scanWindow(store, from, end) {
   return { changes,verified,assigned,switches,examined:keys.size };
 }
 
-export async function runReturns({store,stateDir,startMs,endMs,previewMs=0,now=Date.now,budgetMs=45000}) {
+export async function runReturns({store,stateDir,startMs,endMs,previewMs=0,now=Date.now,budgetMs=45000,settings=formSettings()}) {
   if (!Number.isSafeInteger(startMs)||startMs<1e12||!Number.isSafeInteger(endMs)||endMs>now()||endMs<0
     ||!Number.isSafeInteger(previewMs)||previewMs<0||previewMs>now()) throw new Error('Invalid return range');
   const deadline=now()+budgetMs;
@@ -190,7 +194,7 @@ export async function runReturns({store,stateDir,startMs,endMs,previewMs=0,now=D
   let scan=activeFrom(),step=2*3600000;
   while (!pending && scan<target && now()<deadline && stats.windows<24) {
     const from=scan,end=Math.min(target,from+step);
-    const slice=await scanWindow(store,from,end);
+    const slice=await scanWindow(store,from,end,settings);
     if (!slice) {
       if (step<=1000) throw new Error('Oversized return interval');
       step=Math.max(1000,Math.floor(step/2));
@@ -237,7 +241,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const store=Object.fromEntries(Object.entries(db).map(([name,fn])=>[name,async(...args)=>{
       phase=name;const result=await fn(...args);phase='resolve';return result;
     }]));
-    const stats=await runReturns({store,stateDir:'/app/state',startMs:Date.parse(process.env.IDENTITY_FORM_RETURN_START),endMs,previewMs});
+    const stats=await runReturns({settings:await loadFormSettings(),store,stateDir:'/app/state',startMs:Date.parse(process.env.IDENTITY_FORM_RETURN_START),endMs,previewMs});
     const report={event:'identity_form_return_cycle',at:new Date().toISOString(),...stats,
       elapsed_ms:Date.now()-started,finished_ms:Date.now()};
     await atomicObservation('/app/state/form-return-health.json',report);
