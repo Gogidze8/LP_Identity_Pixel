@@ -1,3 +1,12 @@
+### December 22, 15:40 UTC — Shared filesystem allocation
+
+Keep the verified runtime setting of 512 blocks in `/sys/fs/ext4/md2/mb_group_prealloc` for the current mount. Before any future change, check `findmnt -no SOURCE,FSTYPE,OPTIONS /projects` for /dev/md2 and ext4, then check the current sysfs value and `errors_count`. This is a shared filesystem. No automatic reapplication at boot was installed. A reboot or fresh mount can restore the old 640-block default. The kernel trace showed repeated long stripe-aligned searches at 640 and fast allocations at 512. The 640-block on-disk stripe width, barriers, journal settings and checkpoint protocol are unchanged.
+
+If a regression warrants rollback on the same mount and the value is still 512, an authorized operator can restore the original value with `printf '640\n' | sudo tee /sys/fs/ext4/md2/mb_group_prealloc`. Verify the value, kernel errors, free space, bridge latency, normal backfill progress and publication clocks. Avoid remounting or resetting cursors. Monitor long-term fragmentation and large-write throughput separately. The short trial covers the live workload only.
+
+The rollback timer was disarmed at 15:54 UTC after the checks passed.
+The backfill slice that timed out at 15:33:57 UTC recovered on automatic retry at 15:55:11. The scheduler cleared the retry delay. Historical work continues. Large reference table reads still approach the time limit. Do not reset progress. Four provider yield warnings and a provider error-rate alert were still visible at 15:53 UTC.
+
 ### December 22, 12:12 UTC — Early primary decisions and provider votes
 
 Worker `1.2.19-fast-primary` supersedes the earlier policy below. The switch took place between slices with unchanged checkpoints. No consumer schema changes. The first cycle reissued 195 of 196 old conflicts as successes and kept one unbound page unresolved. It used the existing primary feed start. The earlier raw history stays intact. See [the bridge guide](PRIMARY_BRIDGE.md) for ranking evidence, limitations and reader behavior.

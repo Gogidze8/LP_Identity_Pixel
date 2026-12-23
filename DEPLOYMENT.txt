@@ -1,3 +1,33 @@
+December 22, 15:40:26 UTC — Live ext4 small-file allocation test on /projects.
+
+The shared /dev/md2 filesystem now uses runtime mb_group_prealloc=512
+(previously 640). This affects all writers on /projects. It is not boot
+persistent. No remount, RAID change, durability change, service restart,
+or API setting change. The 640-block RAID stripe and commit=60 remain.
+The independent rollback timer was disarmed after verification.
+
+A pre-change trace caught 640-block allocations lasting 12.88 and
+13.05 seconds while the journal waited. Three post-change traces
+including the backfill saw 101 allocations targeting 512 blocks, worst
+2.625 ms. The same 500-row HTTP request with wait_end_of_query=1 and
+no additional response buffer went from 12.509 s to 81–137 ms in
+12 post-change reads. All 24 post-change paired reads of the history
+checkpoint or primary page returned identical bytes with and without
+the additional buffer. No real API request settings were modified.
+
+Host HTTP identity SELECTs excluding test queries in equal 14-minute
+windows immediately before and after the change had 7/250 and 0/100
+reads taking at least five seconds. Workloads differ. Median elapsed
+times for the six preceding and three following cycles, in seconds,
+were 46.28 to 3.86 for forms, 19.67 to 4.36 for returns and 23.02 to
+6.10 for primary. The 16,910 distinct capture requests in the post-change
+window had zero 5xx responses and zero unfinished responses. Current
+primary results, feed and commit versions agreed. The failed historical
+slice retried on schedule and exited 0 at 15:55:11 UTC. Its large
+reference reads still took up to 109 seconds. All 18 Pixel and IP2Company
+containers stayed healthy. Provider alerts remain separate. See
+docs/HANDOFF.md for verification and rollback.
+
 December 22, 12:19 UTC — Early publication verification.
 
 The second pass processed 934 pages in 23.03 seconds. No eligible work
