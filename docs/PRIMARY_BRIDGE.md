@@ -2,6 +2,19 @@
 
 This is an optional, independent source for the existing API reader. The original provider, form and return feeds keep their existing IDs, clocks and evidence. The new tables use the same host, credentials, column names and `rktad` source. The current row is one decision per pixel and page. Several pages can describe the same browser and person. Apply normal session and lead deduplication.
 
+## Per-pixel form matching
+
+The Pixel worker enforces [`use_form_identity`](FORM_IDENTITY.md#per-pixel-form-setting) before publishing. The default is **on** for every existing and new Pixel ID. All domains sharing that ID share the setting.
+
+| Setting at page load | How the worker selects a person |
+| --- | --- |
+| On | A qualifying form or remembered identity can take priority over providers. |
+| Off | The worker skips steps 1 and 2 below. Provider agreement and ranking still apply. A form alone cannot identify the visitor. |
+
+Switching off leaves earlier visits intact. Switching back on starts a new period and requires a fresh qualifying form to remember a person. Delayed revisions follow the original visit time. The API should continue to read the selected primary row for each covered page. Applying today's switch to older rows or restoring a cached form match can change the intended result.
+
+The switch is managed on the Pixel host. A dashboard control would need a separate authenticated connection to the Pixel settings. The read-only bridge does not accept settings changes.
+
 ## API switch
 
 Use a separate reader mode. Keep the existing feed running until validation completes. The remote reader needs these substitutions throughout feed, hydration, membership and repair queries.

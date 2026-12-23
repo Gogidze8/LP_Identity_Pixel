@@ -1,6 +1,8 @@
 # API handoff for form-based identification
 
-Use both read-only feeds on the current identity reader. This guide supersedes the first visit-only handoff. The source covers captures from 2026-12-14 17:10:26 UTC and continues forward. No API application deployment is included. Historical visits can appear with a much later publication time. Start both feeds at their initial cursors and use the authoritative event for the visit time.
+For pages covered by the [primary bridge](PRIMARY_BRIDGE.md), use the Pixel's selected row alone. The instructions below describe the separate form and return feeds for the legacy reader. Their coverage starts at 2026-12-14 17:10:26 UTC. Historical visits can appear with a much later publication time. Start both feeds at their initial cursors and use the authoritative event for the visit time.
+
+The [per-pixel setting](FORM_IDENTITY.md#per-pixel-form-setting) defaults to on. When explicitly off, the worker excludes typed and submitted addresses from identification and skips remembered form assignments for those visits. IP2Company still collects forms. The API should never fill a missing identity from its own cache of earlier form matches. Existing links remain in place, and re-enabling requires a new qualifying form to establish memory.
 
 ## What visitors should see
 
