@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ChSink } from './ch-sink.mjs';
 import { CaptureJournal } from './capture-journal.mjs';
-import { botSignature, isIdentityPath, BOT_POLICY_VERSION } from './bot-policy.mjs';
+import { botSignature, isAiAgent, isIdentityPath, BOT_POLICY_VERSION } from './bot-policy.mjs';
 import { AutomationFilter, blockedNetwork, headerShape, ReloadLimiter } from './bot-networks.mjs';
 
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -373,7 +373,9 @@ export async function createListener(config = readConfig()) {
         request.resume(); response.writeHead(404, { 'Cache-Control': 'no-store' }); response.end(); return;
       }
       const pathname = requestPathname(request.url);
-      let signature = isIdentityPath(pathname)
+      // Declared AI agents are admitted; the resolver still excludes them from people.
+      const agent = isIdentityPath(pathname) && isAiAgent(headerValue(request, 'user-agent'));
+      let signature = isIdentityPath(pathname) && !agent
         ? botSignature(headerValue(request, 'user-agent'), headerValue(request, 'sec-ch-ua')) : null;
       if (!signature && isIdentityPath(pathname)) {
         // Cloudflare sets CF-Connecting-IP; the edge is reachable only through the tunnel.
@@ -384,10 +386,10 @@ export async function createListener(config = readConfig()) {
         const post = request.method === 'POST' && (pathname === '/id' || pathname === '/id/');
         if (!signature && (loader || post)) {
           const site = refererHost(headerValue(request, 'referer') || (post && headerValue(request, 'origin')));
-          const shape = automation.match(request.headers, site, clientIp, loader)
+          const shape = !agent && (automation.match(request.headers, site, clientIp, loader)
             || (loader && headerShape({ userAgent: headerValue(request, 'user-agent'), accept: headerValue(request, 'accept'),
             secFetchSite: headerValue(request, 'sec-fetch-site'), secChUa: headerValue(request, 'sec-ch-ua'),
-            referer: headerValue(request, 'referer') }));
+            referer: headerValue(request, 'referer') })));
           if (shape) signature = `Headers:${shape}`;
           else if (loader && reloadLimiter.hit(clientIp, site)) signature = 'ReloadLimit';
         }

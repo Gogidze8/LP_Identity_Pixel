@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, botSignature, humanEventSQL } from '../src/bot-policy.mjs';
+import { BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, AI_AGENT_SIGNATURES, BOT_UA_PATTERN, botSignature, isAiAgent, humanEventSQL } from '../src/bot-policy.mjs';
 import { createListener } from '../src/server.mjs';
 import { rawRow, organizedRow, payloadRow } from '../src/transform.mjs';
 import { verifyEnforcement, audit, probeRequest, NETWORK_PROBES, HEADER_PROBES } from '../scripts/bot-guard.mjs';
@@ -138,20 +138,20 @@ test('bot GET/POST bodies never reach capture/replay; healthy browsers retain th
   t.after(async () => { await listener.close(); await rm(logDir,{recursive:true,force:true}); });
   const url = `http://127.0.0.1:${listener.server.address().port}`;
   const probes = await verifyEnforcement(probeRequest, url);
-  assert.equal(probes.blocked_probes, (BOT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length+HEADER_PROBES.length)*2);
+  assert.equal(probes.blocked_probes, (BOT_SIGNATURES.length-AI_AGENT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length+HEADER_PROBES.length)*2);
   for (const host of ['cdn.rktad.com','fortnum.leadpipe.com']) {
-    const response = await probeRequest(url+'/id?private-query=secret', { method:'POST', headers:{Host:host,'User-Agent':'OAI-SearchBot/1.0'}, body:'private-email-hash-secret' });
+    const response = await probeRequest(url+'/id?private-query=secret', { method:'POST', headers:{Host:host,'User-Agent':'AITrainingBot/1.0'}, body:'private-email-hash-secret' });
     assert.equal(response.status,403);assert.equal(await response.text(),'');
   }
   await listener.writer.close();
   const records=(await Promise.all((await readdir(logDir)).map(f=>readFile(path.join(logDir,f),'utf8')))).join('').trim().split('\n').map(JSON.parse);
   const blocked=records.filter(r=>r.event==='bot_blocked');
-  assert.equal(blocked.length, (BOT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length+HEADER_PROBES.length)*2+2);
+  assert.equal(blocked.length, (BOT_SIGNATURES.length-AI_AGENT_SIGNATURES.length+BOT_EXACT_USER_AGENTS.length+NETWORK_PROBES.length+HEADER_PROBES.length)*2+2);
   assert.equal(blocked.filter(r => r.bot_signature.startsWith('Network:')).length, NETWORK_PROBES.length*2);
   assert.equal(blocked.filter(r => r.bot_signature.startsWith('Headers:')).length, HEADER_PROBES.length*2);
   assert.ok(!JSON.stringify(blocked).includes('secret'));
   for(const record of blocked) for(const transform of [rawRow,organizedRow,payloadRow]) assert.equal(transform(record),null);
-  assert.equal(records.filter(r=>r.event!=='bot_blocked').length,2);
+  assert.equal(records.filter(r=>r.event!=='bot_blocked').length,4);
 });
 
 test('hourly checks fail closed on ineffective blocking and queue unknown UAs without promotion',async()=>{
@@ -255,4 +255,30 @@ test('v5 tokens block the reviewed self-declared agents', () => {
   assert.equal(botSignature('CodeStringers-research'), 'CodeStringers-research');
   assert.equal(botSignature('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 SendsitiveBot/1.0 (+https://www.example)'), 'SendsitiveBot');
   assert.equal(botSignature('Mozilla/5.0 CodeStringers-researcher/2'), null);
+});
+
+test('declared AI agents reach capture on every identity path but stay excluded from identification', async t => {
+  for (const token of AI_AGENT_SIGNATURES) {
+    assert.ok(isAiAgent(`Mozilla/5.0 (compatible; ${token}/1.0)`), token);
+    assert.ok(new RegExp(BOT_UA_PATTERN).test(`${token}/1.0`.toLowerCase()), token);
+    assert.ok(!isAiAgent(`Not${token}Browser`), token);
+  }
+  for (const ua of ['curl/8.14.1', 'HeadlessChrome/154.0', 'AITrainingBot/1.0', 'my-personal-agents/1.0', '', undefined]) assert.equal(isAiAgent(ua), false);
+  const logDir = await mkdtemp(path.join(os.tmpdir(),'bot-agent-'));
+  const listener = await createListener({ logDir, logMaxBytes:1048576, maxBodyBytes:1048576, responseMode:'pixel', pixelGeoAllow:['US'], reloadLimit:{ limit:3 } });
+  await new Promise(resolve => listener.server.listen(0,'127.0.0.1',resolve));
+  t.after(async () => { await listener.close(); await rm(logDir,{recursive:true,force:true}); });
+  const base = `http://127.0.0.1:${listener.server.address().port}`;
+  const send = async (route, headers, method = 'GET', body) =>
+    (await probeRequest(base + route, { method, body, headers: { Host:'cdn.rktad.com', 'CF-IPCountry':'US', ...headers } })).status;
+  for (const token of AI_AGENT_SIGNATURES) assert.equal(await send('/sync/resolve', { 'User-Agent': `${token}/1.0` }), 200, token);
+  // Agents in a headless Chrome with a page-style Accept are still admitted.
+  const headless = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36 Claude-User/1.0';
+  assert.equal(await send('/sync/resolve', { 'User-Agent': headless, Accept: 'text/html', 'sec-ch-ua': '"HeadlessChrome";v="154"' }), 200);
+  assert.notEqual(await send('/id', { 'User-Agent': 'ChatGPT-User/1.0' }, 'POST', '{}'), 403);
+  // The name alone does not bypass a listed network or the reload limit.
+  assert.equal(await send('/sync/resolve', { 'User-Agent': 'Claude-User/1.0', 'CF-Connecting-IP': '222.141.5.9' }), 403);
+  const loop = { 'User-Agent': 'Claude-User/1.0', 'CF-Connecting-IP': '198.51.100.8', Referer: 'https://shop.example/' };
+  for (let i = 0; i < 3; i++) assert.equal(await send('/sync/resolve', loop), 200);
+  assert.equal(await send('/sync/resolve', loop), 403);
 });

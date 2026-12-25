@@ -4,7 +4,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { atomicObservation, atomicState } from '../src/identity-checkpoint.mjs';
-import { BOT_POLICY_VERSION, BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, humanEventSQL } from '../src/bot-policy.mjs';
+import { BOT_POLICY_VERSION, BOT_SIGNATURES, BOT_EXACT_USER_AGENTS, AI_AGENT_SIGNATURES, humanEventSQL } from '../src/bot-policy.mjs';
 import { BLOCKED_NETWORKS } from '../src/bot-networks.mjs';
 // One address inside each listed network, with an ordinary browser agent.
 export const NETWORK_PROBES = BLOCKED_NETWORKS.map(n => n.cidrs[0].split('/')[0].replace(/::$/, '::1').replace(/\.0$/, '.1'));
@@ -28,6 +28,8 @@ export const HEADER_PROBES = Object.freeze([
     'sec-fetch-dest': 'script', 'sec-ch-ua': '"Not:A-Brand";v="8", "Chromium";v="156"', Referer: 'https://www.iqor.com/' } },
 ]);
 
+// Declared AI agents are admitted by capture, so they are not blocking probes.
+export const BLOCKED_SIGNATURES = BOT_SIGNATURES.filter(token => !AI_AGENT_SIGNATURES.includes(token));
 const DIRECTORY = process.env.BOT_GUARD_STATE_DIR || '/app/bot-state';
 const HOSTS = ['cdn.rktad.com', 'fortnum.leadpipe.com'];
 const PERIOD = 3600000;
@@ -55,7 +57,7 @@ export function probeRequest(url, { headers, method = 'GET', body } = {}) {
 export async function verifyEnforcement(fetchImpl = probeRequest, url = 'http://capture:8876') {
   let blocked = 0;
   for (const host of HOSTS) {
-    for (const userAgent of [...BOT_SIGNATURES.map(token => `${token}/1.0`), ...BOT_EXACT_USER_AGENTS]) {
+    for (const userAgent of [...BLOCKED_SIGNATURES.map(token => `${token}/1.0`), ...BOT_EXACT_USER_AGENTS]) {
       const response = await fetchImpl(`${url}/sync/resolve`, {
         headers: { Host: host, 'User-Agent': userAgent, 'CF-IPCountry': 'US' },
         signal: AbortSignal.timeout(5000), redirect: 'manual',
@@ -83,14 +85,17 @@ export async function verifyEnforcement(fetchImpl = probeRequest, url = 'http://
       if (response.status !== 403) throw new Error('Request-shape enforcement probe failed');
       blocked++;
     }
-    const response = await fetchImpl(`${url}/sync/resolve`, {
-      headers: { Host: host, 'User-Agent': 'Mozilla/5.0 IdentityGuardProbe/1.0', 'CF-IPCountry': 'US' },
-      signal: AbortSignal.timeout(5000), redirect: 'manual',
-    });
-    const body = await response.text();
-    if (response.status !== 200 || !body.includes("pxv:'1.0.7'")) throw new Error('Normal browser enforcement control failed');
+    // One admitted agent per host, marked as ours so it can be left out of agent counts.
+    for (const userAgent of ['Mozilla/5.0 IdentityGuardProbe/1.0', 'Claude-User/1.0 IdentityGuardProbe/1.0']) {
+      const response = await fetchImpl(`${url}/sync/resolve`, {
+        headers: { Host: host, 'User-Agent': userAgent, 'CF-IPCountry': 'US' },
+        signal: AbortSignal.timeout(5000), redirect: 'manual',
+      });
+      const body = await response.text();
+      if (response.status !== 200 || !body.includes("pxv:'1.0.7'")) throw new Error('Allowed visitor control failed');
+    }
   }
-  return { blocked_probes: blocked, browser_controls: HOSTS.length };
+  return { blocked_probes: blocked, browser_controls: HOSTS.length, agent_controls: HOSTS.length };
 }
 async function source(sql) {
   const response = await fetch(process.env.CH_HTTP_URL, { method: 'POST',
@@ -113,7 +118,7 @@ export async function audit({ verify = verifyEnforcement, read = source, now = D
     AND match(lower(user_agent),'bot|crawl|spider|headless|scan|audit|research|check|monitor|preview|validator|fetch|scrap|lighthouse|agent|python|curl|java|ruby|http|test|^.{0,11}$') AND ${humanEventSQL()}
     GROUP BY user_agent ORDER BY requests DESC LIMIT 50`);
   return { checked_at: new Date(now).toISOString(), policy_version: BOT_POLICY_VERSION,
-    signatures: [...BOT_SIGNATURES], exact_user_agents: [...BOT_EXACT_USER_AGENTS], enforcement, candidates_for_review: candidates,
+    signatures: [...BLOCKED_SIGNATURES], admitted_ai_agents: [...AI_AGENT_SIGNATURES], exact_user_agents: [...BOT_EXACT_USER_AGENTS], enforcement, candidates_for_review: candidates,
     mode: 'continuous blocking; hourly verification; no automatic heuristic or IP blocking' };
 }
 export async function main(mode = process.argv[2] || 'daemon') {

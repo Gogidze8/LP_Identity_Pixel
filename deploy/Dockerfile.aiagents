@@ -1,0 +1,12 @@
+FROM identity-pixel/app:1.3.6-botpolicy6 AS capture
+COPY --chown=node:node src/bot-policy.mjs src/server.mjs /app/src/
+LABEL org.opencontainers.image.version=1.3.8-aiagents
+
+FROM identity-pixel/app:1.1.6-botpolicy6 AS guard
+COPY --chown=node:node src/bot-policy.mjs /app/src/
+COPY --chown=node:node scripts/bot-guard.mjs /app/scripts/
+LABEL org.opencontainers.image.version=1.1.8-aiagents
+
+FROM identity-pixel/app:1.2.20-form-settings AS worker
+COPY --chown=node:node src/bot-policy.mjs /app/src/
+LABEL org.opencontainers.image.version=1.2.21-aiagents
