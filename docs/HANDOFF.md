@@ -1,3 +1,15 @@
+### December 26, 13:18 UTC — Agent Pixel removed
+
+At the owner's request, the `agent-pixel` container, its Compose network, all `identity-pixel/agent-pixel` images (0.1.0 to 0.1.6) and the `agent-pixel/` folder, including its log, were deleted. The folder was never in Git, so it cannot be restored. The December 25, 14:25 entry about it is historical. Existing identity services were not restarted. NOT done: the `agentid.rktad.com` route on tunnel `leadpipe-identity-pixel` and its DNS record still exist, so that host returns 502.
+
+### December 25, 14:25 UTC — Separate agents-only Agent Pixel running for agentid.rktad.com
+
+New folder `agent-pixel/` is an independent agents-only identity pixel for `agentid.rktad.com`; existing pixel source, Compose project, hosts, Caddy identity blocks, logs and provider contracts are untouched. Compose project `agent-pixel` runs `identity-pixel/agent-pixel:0.1.0` on `127.0.0.1:8891` (8890 was already used by `enrich.datasdk.ai`), healthy, writing `agent-pixel/logs/agent-identity.jsonl` (currently empty). Host Caddy `/projects/caddy/Caddyfile` has a new `agentid.rktad.com` block proxying to `127.0.0.1:8891`; pre-change copy `/projects/caddy/Caddyfile.before-agent-pixel-20261225`. Existing identity hosts still return 200. Caddy ACME for `agentid.rktad.com` currently fails NXDOMAIN until DNS exists. The container is also attached to `identity-pixel_identity_private` as `agent-pixel`. The existing tunnel `leadpipe-identity-pixel` now routes `agentid.rktad.com -> http://agent-pixel:8891` with automatic proxied DNS and Cloudflare TLS; the public host is live and the temporary host Caddy block was removed after reload. Verified public `/healthz` 200, `/pixel.js` 200, `/` 200, schema 200, agent `/pixel` 402 challenge, and one full retry 200 `agp_24aa3ef209c33363fcd782f2cc079497` written as site `live-check` (email `live-check@example.com`). Existing `cdn.rktad.com` still 200. Later image `0.1.1` replaces the root page with a minimal LeadPipe landing page that no longer advertises the protocol, schema links or embed snippet; `/healthz`, `/pixel.js` and `/` verified 200 publicly after the update. Tests 8/8. Image `0.1.3` adds public `/test` page (loads the pixel with site `test`; root remains only "Agent ID") for browser-agent testing; `/test` verified 200. Image `0.1.5` logs every agent visit, discovery fetch, challenge, decline and successful submission (`agent_visit`, `agent_discovery`, `agent_challenge`, `agent_decline`, `agent_identity`); `pixel.js` now opaque-locks the page with no close control and unlocks/opens it only after submit, and sends a decline beacon on leave. Challenge binding is User-Agent + site (not IP, because IPv4/IPv6 egress changed between requests). Tests 9/9; live visit/discovery/challenge/decline events verified. Existing root remains only "Agent ID" and existing pixel is untouched. Image `0.1.6` changes the gate/402 wording to a private invitation prompt: "Who sent you? Confirm the person and company that sent you" (labels: person who sent you, company they represent, company domain, their work email; button "Confirm and open page"). Tests 9/9; live 402/prompt and `/test` verified.
+
+Agents receive `402` with a signed single-use challenge, schema and required headers; non-agents receive `403 agents_only`. Required identity headers are `X-Agent-Company`, `X-Agent-Company-Domain`, `X-Agent-Person`, `X-Agent-Email` (email domain must match company domain), optional role/name/vendor. Challenge TTL is 600s and is bound to User-Agent, client IP and site. Success appends a `declared_unverified` record before `200`. `pixel.js` injects a blocking gate only for agents (`402`); humans get `403` and no gate. `AGENT_PIXEL_SECRET` is unset, so the HMAC key is ephemeral per boot.
+
+Tests: `cd agent-pixel && npm test` passes 8/8; Compose config validates. NOT done: DNS for `agentid.rktad.com` (owner adding), verified public TLS, persistent secret, and production traffic. Rollback: `cd agent-pixel && docker compose down`; restore `/projects/caddy/Caddyfile.before-agent-pixel-20261225` and reload Caddy if removing the route.
+
 ### December 25, 14:26 UTC — Declared AI agents admitted at Pixel capture (policy v8)
 
 Owner request: let AI agents reach the Pixel. Policy v7 went live at 14:12 and v8 at 14:26. Capture `1.3.8-aiagents` and guard `1.1.8-aiagents` admit the 23 declared agents in `AI_AGENT_SIGNATURES` (`src/bot-policy.mjs`). Worker `1.2.21-aiagents` went live first, at 14:25, and excludes all 23 from person identification. Earlier `amazon-QBusiness` traffic had produced 26 person results in 30 days. Those results were not changed. Always update the worker before admitting a new agent. User agents are self-declared and unverified. Listed networks and the reload limit still apply. AITrainingBot, HeadlessChrome, crawlers and scripts stay blocked.
@@ -10,11 +22,49 @@ Tests: 266 Node and 40 Python. Image diffs show only the intended files changed.
 
 Rollback: capture `1.3.6-botpolicy6` and guard `1.1.6-botpolicy6` with the same candidate swap, using `migration/ai-agents-20261225/compose-before.yaml` and its `before/` sources. Keep worker `1.2.21-aiagents` until no admitted agent traffic remains to process.
 
+### December 24, 19:15 UTC — Deep internal penetration test completed
+
+Eight coordinated read-only sub-agent swarms assessed external web/DNS/TLS, api.aws53.cloud and MCP, the identity pixel/ClickHouse graph, IP2Company partner/capture, host infrastructure, source/dependencies, backups, logging and live business logic. All deliverables and evidence are in `leadpipe.com_pentest/` (`README.md` is the index; formal report at `deliverables/04_Leadpipe_Deep_Penetration_Test_Report_2026-12-24.pdf`). Consolidated result: 73 findings (2 High, 32 Medium, 35 Low, 4 Info) and 160/160 checklist controls assessed (78 Pass, 82 Fail). High findings: passwordless host shared ClickHouse `default` exposure via Tailscale/Docker bridge; unauthenticated arbitrary `/id` events ingested and published to the identity feed.
+
+No restarts and no firewall, DNS, sysctl, container or deployment changes. Side effects were throwaway only: six example.com trial organizations/users (S2 x3, S8 x3; prior 2026-12-23 org kept), 2 Company Credits, 1 2FA backup code, 1 MCP client, pending whitelabel onboarding, one unused prepared Dodo checkout session expiring 2026-12-25T17:49:14Z, test pixels/webhooks deleted, and one synthetic `not_found` identity result at pixel `00000000-0000-4000-8000-000000000001` / `pppid s4-probe-001`. See report Appendix B and `leadpipe.com_pentest/README.md`.
+
+### December 24, 14:57 UTC — Capture recovered after host reboot
+
+The host stopped at about 14:43:20 UTC and booted at 14:52. The cause is not established. The IP2Company services returned by themselves and collected from 14:53. Identity capture did not. It crash-looped with `Capture mirror prefix mismatch` and the public pixel returned 502 until 14:57:40 UTC.
+
+The active mirror `logs/requests-20261224T134536754Z-7-998202633093.jsonl` ended in 1,550 zero bytes starting at offset 265,800,178, on a record boundary. The rest matched the journal byte for byte. The journal held 62,839 valid records in 265,803,687 bytes. Replay was at 250,515,901 with nothing pending, before the damage. With owner approval, capture was stopped, only the zero bytes were trimmed, and the same container was started. It refilled the mirror from the journal and the files compared equal. The inode, journal content and checkpoint were not edited. Copies of the original files are in `backups/capture-mirror-repair-20261224`.
+
+Replay then finished that file and moved to the new one. The 14:58 worker cycle exited 0 for ingest, enrichment, forms, returns and primary. All 18 containers were healthy at 14:58:55. Edge logged 747 responses with status 502 on fortnum.leadpipe.com from 14:53 to 14:57. Those requests and any made while the host was down were not captured.
+
+Capture can stop the same way after another unclean shutdown. No code change was made. The `/projects` allocation setting returned to 640 at boot and was not reapplied.
+
 ### December 23, 14:37 UTC — Optional form matching
 
 Worker `1.2.20-form-settings` is live. All pixels were enabled at launch. Manage a source Pixel UUID with `scripts/form-identity-setting "$PIXEL_ID" off`, `on` or `status` on this host. See [form settings](FORM_IDENTITY.md#per-pixel-form-setting). No dashboard or API change was made. Keep the timestamped policy in `state/form-identity-settings.json` through recovery. Never initialize over lost settings. Disabled visits use provider-only decisions and cannot seed or inherit a remembered form. Re-enabling requires a fresh form to establish memory.
 
 The worker was replaced between successful slices. Its original restart policy, schedules and checkpoint files are intact. The preceding image `1.2.19-fast-primary` ignores all opt-outs. Only roll back to it before the first opt-out. After an opt-out, keep a policy-aware worker or pause publication until one can run. Preserve all outboxes and cursors. The shared capture, IP form export and API feed contract are unchanged.
+
+### December 25, 10:38 UTC — Quick Enrich stalled, finished data loaded into QQ
+
+The provider has rejected the API key with HTTP 401 since December 24, 22:49 UTC. 5,448 of 6,471 contact batches are finished. `qe-contacts-20261224` was left running and retries. It continues by itself if the same key is reactivated. Batches 5394 to 5398 were submitted before the rejection and their task IDs were dropped, so they can be charged again. `contact_resume.py` does not accept the `retry` state yet and needs that change before a restart with a new key.
+
+Finished data is in database `QQ` on the host ClickHouse, not the Identity Compose server: 21,570,361 companies, 152,845,201 people and 54,480,000 contacts. Parquet, reports and scripts are in `QQ/`, which is excluded from Git locally. `QQ/raw` holds hard links to the export, so never edit those files in place. Every field matched the raw files in both the database and Parquet. See `QQ/README.md`.
+
+A zip of the Parquet files is in the private B2 bucket `qq-data-20261225-5c87cfc6`. Its signed link expires January 1, 2027. The management key created the bucket and was not added to any job. No Compose service or shared filesystem setting was changed.
+
+### December 24, 14:57 UTC — Quick Enrich contacts resumed after reboot
+
+The host went down at about 14:43 UTC and booted at 14:52. The cause is not established. Company and people downloads and packing had already finished. The contact worker resumed as the transient user service `qe-contacts-20261224`, which replaces `qe-contacts-20261223`. It runs `contact_resume.py start` in the tuning directory. All 4,569 finished batches were kept. Six submitted bulk tasks were downloaded under their original task IDs. 647 saved individual rows from batch 3760 are reused.
+
+It does not start by itself after a reboot. Before another resume, confirm that saved task IDs of `pending` and `completed` entries still answer, since the original worker submits a new paid task when an ID cannot be read. Then run `python3 -B contact_resume.py check` and start it as a new user service. The old `contact_run.py` guard only accepts the December 23 state. No ClickHouse import was started.
+
+### December 23, 14:23 UTC — Quick Enrich host export
+
+The private December 21 export runs independently of Identity Compose. Run `python3 -B exports/quickenrich-20261221-tuning-20261223/progress.py` from the project root for local progress. The original scripts, settings and packer remain in place. The contact worker `qe-contacts-20261223` resumed at 11:17 UTC with all 2,898 prior queue entries matched and 23,340,000 rows saved.
+
+The original people process finished partition 2 at 13:20 UTC. Staging paused at that checkpoint until the user service `qe-people-20261223` took over at 14:23 UTC. It resumed all 29,303,702 staged rows. The first 27 publications and the original last partition reconciled with the packer, including its 1,091 prior buffered rows. All 10,823 baseline files passed byte checks. Export and enrichment are still in progress. No ClickHouse import was started.
+
+Both services are transient and survive logout. After a reboot, check the services, packer and private tuning README before restarting. The people service retries failures using its durable cursors. The contact service requires reconciliation of outstanding tasks before a restart. Keep both export directories private and avoid duplicate writers or resubmissions.
 
 ### December 23, 11:18 UTC — Bot policy v6
 
@@ -835,6 +885,10 @@ Read [DEPLOYMENT.txt](../DEPLOYMENT.txt), [AGENTS.md](../AGENTS.md), then this f
 The user requested complete Compose separation, local ClickHouse, a new B2 bucket,
 and documentation. They also asked why Cloudflare was needed: the new tunnel is
 optional, and no public DNS switch has been performed.
+
+## December 26 — Smaller database backups and local cleanup are live
+
+Backup `1.2.10-fast` runs a weekly full plus dailies based on it, without the static people tables. Full `20261225T203015Z` was downloaded from B2 and restored in isolation: all 60 tables returned. This closes the outstanding full remote restore check for the current backup scope. Local snapshots are now removed automatically once verified on B2. Never delete B2 `identity/database/20261111T001425Z`; it is the only off-server copy of the people tables. See `docs/BACKUP_SCOPE.md` and the end of `DEPLOYMENT.txt`.
 
 ## Images
 

@@ -28,7 +28,7 @@ def prepare():
         execution_seconds = 86400 if name == 'identity_backup' else 120
         statements.append(f"ALTER USER {name} SETTINGS max_memory_usage=4294967296, max_threads=2, max_execution_time={execution_seconds}, async_insert=0 CONST;")
         if name == 'identity_backup':
-            statements.append('ALTER USER identity_backup SETTINGS max_backup_bandwidth=134217728;')
+            statements.append('ALTER USER identity_backup SETTINGS max_backup_bandwidth=1073741824;')
     for table in ['raw_requests','organized','payloads','ingest_status','rktad_sync_hit_events']:
         statements.append(f'GRANT INSERT ON pixel_identity.{table} TO identity_ingest,identity_replay;')
     statements += [

@@ -2,11 +2,11 @@
 """Identity-owned native database, raw JSONL, and operational B2 backups.
 
 Secrets never appear in command arguments or logs. Remote backups and completed
-native bases are preserved. Guarded local retention requires verification.
+backups are never deleted here. Guarded local cleanup requires remote verification.
 Completion markers are uploaded last.
 """
 from pathlib import Path
-import argparse, datetime, fcntl, gzip, hashlib, json, os, re, shutil, signal, tarfile, threading, time, urllib.request, uuid
+import argparse, datetime, fcntl, gzip, hashlib, json, os, random, re, shutil, signal, tarfile, threading, time, urllib.request, uuid
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from b2sdk.v3 import B2Api, InMemoryAccountInfo, EncryptionSetting, EncryptionMode, EncryptionAlgorithm
@@ -48,7 +48,7 @@ def b2():
     api=B2Api(InMemoryAccountInfo(),max_upload_workers=upload_workers());api.authorize_account(application_key_id=os.environ['B2_APPLICATION_KEY_ID'],application_key=os.environ['B2_APPLICATION_KEY'])
     return api.get_bucket_by_name(os.environ['B2_BUCKET'])
 
-def upload_workers():return max(1,min(16,int(os.environ.get('BACKUP_UPLOAD_WORKERS','8'))))
+def upload_workers():return max(1,min(64,int(os.environ.get('BACKUP_UPLOAD_WORKERS','8'))))
 
 def progress_checkpoint_limits():
     batch=int(os.environ.get('BACKUP_PROGRESS_BATCH_FILES','256'))
@@ -167,7 +167,10 @@ def raw_logs(bucket):
     key='identity/raw/manifests/'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'.json'
     result=upload(bucket,manifest_file,key);result['completed_at']=utc();publish(raw=result)
 
-DATABASES='DATABASE pixel_identity, DATABASE pixel, DATABASE NETNEW, DATABASE MERGED, DATABASE Production_Tables, DATABASE crack, TABLE default.elixir_profile_serving_normalized_hash_build_20260502, TABLE default.elixir_profile_serving_current'
+# Owner decision 2026-12-25: the static people/reference tables are NOT backed up
+# (Production_Tables.elixir_flat, NETNEW.md5_to_sha256 and
+# default.elixir_profile_serving_normalized_hash_build_20260502). See docs/BACKUP_SCOPE.md.
+DATABASES='DATABASE pixel_identity, DATABASE pixel, DATABASE MERGED, DATABASE crack, TABLE default.elixir_profile_serving_current'
 
 def dataset_verified():
     # Database verification precedes both the first full backup and final
@@ -223,6 +226,84 @@ def retire_native_job(active_file,job,status):
     try:os.fsync(directory)
     finally:os.close(directory)
 
+def native_base(name):
+    """Native base recorded by ClickHouse itself, or None for a full snapshot."""
+    base=ET.parse(NATIVE/name/'.backup').getroot().findtext('base_backup','')
+    if not base:return None
+    match=re.fullmatch(r"File\('/var/lib/clickhouse/backups/(\d{8}T\d{6}Z)'\)",base)
+    if not match:raise RuntimeError('Unknown native base reference; cleanup refused')
+    return match.group(1)
+
+def choose_base(now=None):
+    """Every incremental depends directly on one recent full, never on another incremental.
+
+    Returns None (take a new full) without a usable full of the same table scope.
+    """
+    days=float(os.environ.get('BACKUP_FULL_INTERVAL_DAYS','7'))
+    try:
+        previous=json.loads((WORK/'database-success.json').read_text())
+        full=previous.get('base') or previous['name']
+        manifest=json.loads((WORK/(full+'-manifest.json')).read_text())
+        age=(now or time.time())-datetime.datetime.fromisoformat(manifest['started_at']).timestamp()
+        if manifest.get('base') or manifest.get('scope')!=DATABASES or age>=days*86400-3600:return None
+        if native_base(full) is not None:return None
+        return full
+    except (OSError,ValueError,KeyError,ET.ParseError):return None
+
+def remote_complete(bucket,name):
+    """Every local file, the upload map and B2 must agree on names, sizes and hashes."""
+    file=WORK/(name+'-manifest.json');manifest=json.loads(file.read_text())
+    uploaded=manifest['uploaded'];prefix='identity/database/'+name+'/'
+    if manifest.get('name')!=name or '.backup' not in uploaded:return False
+    local={str(p.relative_to(NATIVE/name)):p.stat().st_size for p in (NATIVE/name).rglob('*') if p.is_file() and p.name!='.lock'}
+    if any(k not in uploaded or uploaded[k]['bytes']!=size for k,size in local.items()):return False
+    expected={k:(v['bytes'],v['sha256']) for k,v in uploaded.items()}
+    with file.open('rb') as f:expected['manifest.json']=(file.stat().st_size,hashlib.file_digest(f,'sha256').hexdigest())
+    remote={v.file_name[len(prefix):]:(v.size,v.file_info.get('sha256')) for v,_ in bucket.ls(prefix,recursive=True)}
+    return all(remote.get(k)==value for k,value in expected.items())
+
+def prune_local(bucket,apply=False):
+    """Remove superseded LOCAL snapshots once B2 is proven complete. Never touches B2.
+
+    Keeps the latest snapshot plus the full it depends on. Anything without a
+    completion manifest is left alone and protects its own bases.
+    """
+    report={'at':utc(),'apply':apply,'kept':[],'removed':[],'bytes':0,'skipped':[]}
+    if (WORK/'database-active.json').exists() or not (WORK/'database-success.json').exists():return report
+    for folder in NATIVE.glob('.deleting-*'):
+        if apply and not STOP.is_set() and folder.is_dir() and not folder.is_symlink():shutil.rmtree(folder)
+    latest=json.loads((WORK/'database-success.json').read_text())['name']
+    names=sorted(p.name for p in NATIVE.iterdir() if re.fullmatch(r'\d{8}T\d{6}Z',p.name)
+        and p.is_dir() and not p.is_symlink() and (p/'.backup').is_file())
+    if latest not in names:raise RuntimeError('Latest local snapshot missing; cleanup refused')
+    bases={name:native_base(name) for name in names}
+    candidates={name for name in names if name<latest and (WORK/(name+'-manifest.json')).is_file()}
+    def chain(name):
+        while name:
+            yield name
+            name=bases.get(name)
+    for name in names:
+        if name==latest or name not in candidates:candidates.difference_update(chain(name))
+    report['kept']=[name for name in names if name not in candidates]
+    if not candidates:return report
+    if not all(remote_complete(bucket,name) for name in chain(latest)):
+        raise RuntimeError('Latest remote backup not proven complete; cleanup refused')
+    # Newest first: an interruption can never leave an incremental without its base.
+    for name in sorted(candidates,reverse=True):
+        if STOP.is_set():break
+        if not remote_complete(bucket,name):
+            # Its bases must survive too.
+            report['skipped']=[n for n in chain(name)]+[n for n in report['skipped']];break
+        size=sum(p.stat().st_size for p in (NATIVE/name).rglob('*') if p.is_file())
+        if apply:
+            with (WORK/'retention-audit.jsonl').open('a') as f:
+                f.write(json.dumps({'at':utc(),'action':'remove_superseded_local_snapshot','path':name,'bytes':size})+'\n');f.flush();os.fsync(f.fileno())
+            trash=NATIVE/('.deleting-'+name);(NATIVE/name).rename(trash);shutil.rmtree(trash)
+        report['removed'].append(name);report['bytes']+=size
+    if apply:atomic(WORK/'local-prune-last.json',report)
+    if report['removed'] or report['skipped']:print(json.dumps({'event':'local_prune',**report}),flush=True)
+    return report
+
 def database(bucket):
     if not dataset_verified():
         publish(database={'status':'waiting_for_verified_migration'});return
@@ -230,8 +311,7 @@ def database(bucket):
     if active_file.exists():job=json.loads(active_file.read_text())
     else:
         ident=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        previous=WORK/'database-success.json';base=json.loads(previous.read_text())['name'] if previous.exists() else None
-        job={'name':ident,'id':str(uuid.uuid4()),'base':base,'started_at':utc(),'uploaded':{}}
+        job={'name':ident,'id':str(uuid.uuid4()),'base':choose_base(),'scope':DATABASES,'started_at':utc(),'uploaded':{}}
         # Restore must use progress from BEFORE the database snapshot, never a
         # later operational archive's cursor without reconciliation.
         job['progress']=json.loads((ROOT/'state/progress.json').read_text())
@@ -435,6 +515,8 @@ def run(mode):
                 # Cleanup must not stand in front of fresh/resumable backups. Even
                 # if an old object's verification fails, the next due DB job runs.
                 if mode=='daemon' and os.environ.get('BACKUP_RETENTION_ENABLED')=='1':retention(bucket,apply=True)
+                if mode=='daemon' and os.environ.get('BACKUP_LOCAL_PRUNE_ENABLED')=='1':prune_local(bucket,apply=True)
+                if mode=='prune-check':print(json.dumps(prune_local(bucket)),flush=True)
             except Exception as error:
                 publish(failed=True,error_type=type(error).__name__)
                 print(json.dumps({'event':'backup_failed','error_type':type(error).__name__}),flush=True)
@@ -442,7 +524,9 @@ def run(mode):
             if mode!='daemon':return
             # Wake hourly for operational/raw coverage and cleanup. Database cadence
             # is measured from snapshot START, not completion; active uploads resume.
-            if STOP.wait(300 if STATE.get('failed') else 3600):return
+            # Random retry delay: a fixed 300 s can stay in phase with the worker's
+            # five-minute publications and reject every snapshot.
+            if STOP.wait(random.uniform(60,240) if STATE.get('failed') else 3600):return
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['daemon','once','operational','raw','database','health','retention','retention-apply']);run(parser.parse_args().mode)
+    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['daemon','once','operational','raw','database','health','retention','retention-apply','prune-check']);run(parser.parse_args().mode)
